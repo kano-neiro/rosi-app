@@ -132,7 +132,7 @@ export default {
         const form = await req.formData()
         const photo = form.get('photo')
         const pages = String(form.get('pages') || '').split(',').filter((p) => p in PAGES).slice(0, 4)
-        if (!(photo instanceof File) || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.type) || photo.size > MAX_PHOTO)
+        if (!(photo instanceof File) || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.type) || photo.size > MAX_PHOTO || photo.size < 5000)
           return json(req, { error: 'photo' }, 400)
         if (!pages.length) return json(req, { error: 'pages' }, 400)
 
