@@ -49,17 +49,22 @@ function draw(ctx: CanvasRenderingContext2D, pt: PageText, patch: HTMLImageEleme
   ctx.fillStyle = pt.color
   ctx.textAlign = 'center'
   ctx.textBaseline = 'alphabetic'
-  for (const ln of pt.lines) {
-    const text = fillName(ln.t, f)
-    const fam = FAMILY[ln.b ? 'condb' : pt.font]
-    let s = ln.s
-    ctx.font = `${s * k}px ${fam}`
-    const w = ctx.measureText(text).width / k
-    if (w > maxw) { s *= maxw / w; ctx.font = `${s * k}px ${fam}` }
-    const ww = Math.min(w, maxw)
-    const cx = Math.min(Math.max(ln.x, fx0 + ww / 2), fx1 - ww / 2)
-    ctx.fillText(text, ox + cx * k, oy + ln.y * k)
-  }
+  const fam = (ln: PageLine) => FAMILY[ln.b ? 'condb' : pt.font]
+  const texts = pt.lines.map((ln) => fillName(ln.t, f))
+  // a long name can make a line too wide: then the whole block gets a bit smaller, evenly
+  let fit = 1
+  pt.lines.forEach((ln, i) => {
+    ctx.font = `${ln.s * k}px ${fam(ln)}`
+    const w = ctx.measureText(texts[i]).width / k
+    if (w > maxw) fit = Math.min(fit, maxw / w)
+  })
+  pt.lines.forEach((ln, i) => {
+    const s = ln.s * fit
+    ctx.font = `${s * k}px ${fam(ln)}`
+    const w = ctx.measureText(texts[i]).width / k
+    const cx = Math.min(Math.max(ln.x, fx0 + w / 2), fx1 - w / 2)
+    ctx.fillText(texts[i], ox + cx * k, oy + ln.y * k)
+  })
 }
 
 /** The whole page with the child's name in the text (data URL). Pages without text come back as they are. */

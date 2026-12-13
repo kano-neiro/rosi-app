@@ -151,9 +151,9 @@ PAGES['bqg_9'] = (WIDE, [70,50,650,296], """{N} ұйқысынан оянды. �
 әрқашан жақсы көремін! — деді.""")
 for i in range(1, 9):
     t = PAGES['szc_%d' % i]
-    r = [55, 50, 605, 225, 72, 650] if i == 8 else [186, 139, 580, 243, 199, 548]
+    r = [55, 50, 605, 225, 72, 650] if i == 8 else [186, 139, 580, 243, 203, 590]
     PAGES['szc_%d' % i] = (COND, r, t)
-    PAGES['szl_%d' % i] = (COND, [204, 138, 600, 248, 210, 590] if i == 8 else r, t)
+    PAGES['szl_%d' % i] = (COND, [204, 138, 600, 248, 214, 586] if i == 8 else r, t)
 # the name printed on the template pages
 TEMPLATE = {'aiaru': 'Айару', 'szc': 'Санжар', 'szl': 'Санжар', 'bqg': 'Айдай'}
 

@@ -95,6 +95,10 @@ async function createOrder(req: Request, env: Env, me: { uid: string; chat: numb
     await putAsset(env, o.id, 'title_mask', await mask.arrayBuffer())
     o.data.title_layer = { w: Math.min(4000, Number(str(f, 'title_w')) || 1440), h: Math.min(6000, Number(str(f, 'title_h')) || 2036) }
   }
+  if (kind === 'book') {
+    o.data.format = str(f, 'format', 10) === 'print' ? 'print' : 'pdf'
+    try { const d = JSON.parse(str(f, 'delivery', 1500) || 'null'); if (d && typeof d === 'object') o.data.delivery = d } catch { /* no address */ }
+  }
   const tp = f.get('text_pack')
   if (kind === 'book' && tp instanceof File && tp.size > 8 && tp.size < 1_900_000) {
     await putAsset(env, o.id, 'text_pack', await tp.arrayBuffer())

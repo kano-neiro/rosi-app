@@ -454,3 +454,7 @@ p { margin: 0 0 12px; }
 .wa-out.tail::after { content: ''; position: absolute; top: 0; right: -7px; border-left: 8px solid #D9FDD3; border-bottom: 9px solid transparent; }
 .wa-time { float: right; margin: 6px 0 -4px 10px; font-size: 11px; color: #667781; display: inline-flex; align-items: center; gap: 3px; }
 .wa-time svg { width: 16px; height: 10px; fill: none; stroke: #53BDEB; stroke-width: 1.6; }
+
+/* a product that is not ready yet */
+.pcard.soon { opacity: .55; filter: grayscale(.35); cursor: default; }
+.pcard.soon .chev { display: none; }

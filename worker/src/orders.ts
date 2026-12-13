@@ -15,7 +15,7 @@ export type PageState = { src: string; face?: string; job?: string; url?: string
 export type OrderData = {
   product: string; gender: string; title: string; nom: string; lang: string
   photo: string; pages: PageState[]; from?: string
-  title_layer?: { w: number; h: number }; text_pack?: boolean; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; starts?: number; err?: string
+  title_layer?: { w: number; h: number }; text_pack?: boolean; format?: 'pdf' | 'print'; delivery?: Record<string, unknown>; admin_sent?: boolean; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; starts?: number; err?: string
 }
 export type Order = { id: string; uid: string; chat: number | null; kind: Kind; status: Status; data: OrderData; created: number; updated: number }
 
@@ -199,6 +199,25 @@ async function deliver(env: Env, o: Order): Promise<number> {
     o.data.file_id = await sendPdfDoc(env, o.chat, pdf, name,
       L(o, `📖 ${o.data.title} дайын!\nКітапты басып шығаруға немесе телефоннан оқуға болады.`, `📖 Книга «${o.data.title}» готова!\nЕё можно распечатать или читать с телефона.`),
       L(o, 'Менің кітаптарым', 'Мои книги'))
+    used++
+  }
+  // a printed book: the owner gets the PDF and the address in the admin chat
+  if (o.data.format === 'print' && env.ADMIN_CHAT && env.BOT_TOKEN && !o.data.admin_sent) {
+    const d = (o.data.delivery || {}) as Record<string, string | number | boolean>
+    const cap = [
+      `🖨 Печать: «${o.data.title}»${d.bundle ? ' (комплект)' : ''}`,
+      `Имя: ${d.name || '-'} · Тел: ${d.phone || '-'}`,
+      `Город: ${d.city || '-'} · Адрес: ${d.addr || '-'}`,
+      d.note ? `Комментарий: ${d.note}` : '',
+      `Сумма: ${d.total || '-'} ₸ · Заказ ${o.id.slice(0, 8)}${o.chat ? ` · tg ${o.chat}` : ''}`,
+    ].filter(Boolean).join('\n').slice(0, 1000)
+    const admin = Number(env.ADMIN_CHAT)
+    if (o.data.file_id) await tgCall(env, 'sendDocument', { chat_id: admin, document: o.data.file_id, caption: cap }).catch(() => {})
+    else {
+      const name = `${o.data.title.replace(/[^\p{L}\p{N} ]/gu, '').trim().replace(/ +/g, '_') || 'Rosi'}.pdf`
+      await sendPdfDoc(env, admin, pdf, name, cap).catch(() => {})
+    }
+    o.data.admin_sent = true
     used++
   }
   return used

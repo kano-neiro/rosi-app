@@ -6,6 +6,7 @@ import { declineName, validName } from './declension'
 import type { NameForms } from './declension'
 import {
   BUNDLE_PRICE, CITIES, DELIVERY, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, SHEET_PAGES, WAIT_MEDIA, minPrice, previewPages, bookPages, coverStyle,
+  SOON,
 } from './data'
 import type { Age, Format, Gender, Product } from './data'
 import { haptic, startParam, tg } from './tg'
@@ -85,6 +86,8 @@ function fromServer(so: ServerOrder): Book {
   }
 }
 
+// the screens menu and the photo-check demo are only for testing: open the app with ?debug
+const DEBUG = typeof location !== 'undefined' && /[?&]debug\b/.test(location.search)
 const orderTotal = (s: State) => {
   const prod = s.product || 'ertegi'
   if (s.format !== 'print') return PRICES[prod].pdf || 0
@@ -275,7 +278,7 @@ export default function App() {
       {showDots ? <Dots total={flow.length} current={dotIndex} labels={dotLabels.map((k) => t(k))} /> : <span />}
       <div className="top-right">
         <button className="lang" onClick={() => { haptic.select(); up({ lang: s.lang === 'kk' ? 'ru' : 'kk' }) }}>{s.lang === 'kk' ? 'РУС' : 'ҚАЗ'}</button>
-        <button className="proto-btn" onClick={() => setProtoMenu(true)} title="Прототип: все экраны">⋯</button>
+        {DEBUG && <button className="proto-btn" onClick={() => setProtoMenu(true)} title="Прототип: все экраны">⋯</button>}
       </div>
     </header>
   )
@@ -298,13 +301,13 @@ export default function App() {
         <h1 className="fade-up">{t('p.title')}</h1>
         <div className="cards">
           {cards.map((p, i) => (
-            <button key={p} className={`pcard fade-up ${s.product === p ? 'sel' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
-              onClick={() => { haptic.tap(); setSheet(p) }}>
+            <button key={p} className={`pcard fade-up ${s.product === p ? 'sel' : ''} ${SOON.includes(p) ? 'soon' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
+              disabled={SOON.includes(p)} onClick={() => { haptic.tap(); setSheet(p) }}>
               <img src={PRODUCT_CARD[p][s.gender || 'girl']} alt="" />
               <div className="pc-text">
                 <b>{t(`p.${p}`)}</b>
                 <span>{t(`p.${p}.line`)}</span>
-                <em className="chip">{t('p.from', { price: fmt(minPrice(p)) })}</em>
+                <em className="chip">{SOON.includes(p) ? t('p.soon') : t('p.from', { price: fmt(minPrice(p)) })}</em>
               </div>
               <svg viewBox="0 0 24 24" className="chev"><path d="M9 5l7 7-7 7" /></svg>
             </button>
@@ -392,13 +395,21 @@ export default function App() {
         <Razia text={t('f.razia')} />
         <h1 className="fade-up">{t('f.title')}</h1>
         <div className="formats">
-          <button className={`fcard fade-up ${s.format === 'print' && !s.bundle ? 'sel' : ''}`} onClick={() => pick(false)}>
+          {pr.pdf ? (
+            <button className={`fcard fade-up ${s.format === 'pdf' ? 'sel' : ''}`} onClick={() => { haptic.select(); up({ format: 'pdf', bundle: false }) }}>
+              <img className="f-img" src={previewPages(prod, s.gender || 'girl', s.age || '34')[1]?.src || previewPages(prod, s.gender || 'girl', s.age || '34')[0].src} alt="" />
+              <div className="f-body"><b>{t('f.pdf')}</b><span>{t('f.pdf.line')}</span>
+                <div className="price">{fmt(pr.pdf)} ₸</div></div>
+              <span className="radio" />
+            </button>
+          ) : null}
+          <button className={`fcard fade-up ${s.format === 'print' && !s.bundle ? 'sel' : ''}`} style={{ animationDelay: '.06s' }} onClick={() => pick(false)}>
             <img className="f-img" src={previewPages(prod, s.gender || 'girl', s.age || '34')[0].src.replace('_clean', '')} alt="" />
-            <div className="f-body"><b>{t(`cover.${prod}`, { gen: forms.gen })}</b><span>{t('f.print.line')}</span>
+            <div className="f-body"><b>{t('f.print')}</b><span>{t('f.print.line')}</span>
               <div className="price">{fmt(pr.print || 0)} ₸</div></div>
             <span className="radio" />
           </button>
-          <button className={`fcard fade-up ${s.bundle ? 'sel' : ''}`} style={{ animationDelay: '.06s' }} onClick={() => pick(true)}>
+          <button className={`fcard fade-up ${s.bundle ? 'sel' : ''}`} style={{ animationDelay: '.12s' }} onClick={() => pick(true)}>
             <img className="f-img" src={MEDIA.gift} alt="" />
             <div className="f-body"><b>{t('f.bundle')}</b><span>{t('f.bundle.line')}</span>
               <div className="price">{fmt(BUNDLE_PRICE)} ₸ <em className="chip promo">{t('promo')}</em></div></div>
@@ -407,7 +418,7 @@ export default function App() {
         </div>
       </>
     )
-    main = <MainBtn label={t('cont')} disabled={!s.format} onClick={() => go('delivery')} />
+    main = <MainBtn label={t('cont')} disabled={!s.format} onClick={() => go(s.format === 'pdf' ? 'payment' : 'delivery')} />
   }
 
   /* ---------- 9. Delivery ---------- */
@@ -474,6 +485,10 @@ export default function App() {
           fd.append('kind', 'book'); fd.append('product', product); fd.append('gender', g)
           fd.append('pages', pages.map((x) => x.split('/').pop()).join(','))
           fd.append('title', title); fd.append('nom', forms.nom); fd.append('lang', s.lang)
+          fd.append('format', s.format || 'pdf')
+          if (s.format === 'print') {
+            fd.append('delivery', JSON.stringify({ ...s.delivery, bundle: s.bundle, total: orderTotal(s) }))
+          }
           if (s.previewOrder) fd.append('from', s.previewOrder)
           else fd.append('photo', dataUrlToBlob(s.photo!), 'photo.jpg')
           if (st !== 'damu') {
@@ -711,13 +726,11 @@ function NameStep({ t, name, forms, product, hasOverride, onName, onForms }: {
 
 function PhotoStep({ t, s, forms, up, onTerms }: { t: T; s: State; forms: NameForms; up: (p: Partial<State>) => void; onTerms: () => void }) {
   const [status, setStatus] = useState<PhotoStatus>(s.photo ? 'ok' : 'idle')
-  const [demoErr, setDemoErr] = useState<PhotoErr | ''>('')
   const cam = useRef<HTMLInputElement>(null)
   const gal = useRef<HTMLInputElement>(null)
-  const extra = useRef<HTMLInputElement>(null)
   useEffect(() => { if (!!s.photoOk !== (status === 'ok')) up({ photoOk: status === 'ok' }) }, [status])
 
-  const readFile = (f: File, cb: (url: string, w: number, h: number) => void) => {
+  const readFile = (f: File, cb: (url: string, w: number, h: number, light: number) => void, fail: () => void) => {
     const r = new FileReader()
     r.onload = () => {
       const img = new Image()
@@ -725,22 +738,29 @@ function PhotoStep({ t, s, forms, up, onTerms }: { t: T; s: State; forms: NameFo
         // уменьшаем, чтобы не раздувать localStorage
         const k = Math.min(1, 900 / Math.max(img.width, img.height))
         const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k
-        c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
-        cb(c.toDataURL('image/jpeg', 0.82), img.width, img.height)
+        const cx = c.getContext('2d')!
+        cx.drawImage(img, 0, 0, c.width, c.height)
+        // average brightness, to catch photos taken in the dark
+        const px = cx.getImageData(0, 0, c.width, c.height).data
+        let sum = 0, n = 0
+        for (let i = 0; i < px.length; i += 4 * 37) { sum += px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11; n++ }
+        cb(c.toDataURL('image/jpeg', 0.82), img.width, img.height, n ? sum / n : 128)
       }
+      img.onerror = fail
       img.src = String(r.result)
     }
+    r.onerror = fail
     r.readAsDataURL(f)
   }
   const onPick = (f?: File) => {
     if (!f) return
-    readFile(f, (url, w, h) => {
+    readFile(f, (url, w, h, light) => {
       up({ photo: url, gen: {} }); setStatus('checking')
       setTimeout(() => {
-        const e: PhotoStatus = demoErr || (Math.min(w, h) < 300 ? 'small' : 'ok')
+        const e: PhotoStatus = Math.min(w, h) < 300 ? 'small' : light < 45 ? 'dark' : 'ok'
         setStatus(e); if (e === 'ok') haptic.ok(); else haptic.err()
-      }, 1400)
-    })
+      }, 900)
+    }, () => { up({ photo: null }); setStatus('noface'); haptic.err() })
   }
   const isErr = status !== 'idle' && status !== 'checking' && status !== 'ok'
   return (
@@ -782,32 +802,11 @@ function PhotoStep({ t, s, forms, up, onTerms }: { t: T; s: State; forms: NameFo
         <input ref={cam} type="file" accept="image/*" capture="user" hidden onChange={(e) => onPick(e.target.files?.[0])} />
         <input ref={gal} type="file" accept="image/*" hidden onChange={(e) => onPick(e.target.files?.[0])} />
       </div>
-      {status === 'ok' && (
-        <div className="extras fade-up">
-          <div className="ex-h">{t('ph.extra')} <span>· {t('ph.optional')}</span></div>
-          <div className="ex-row">
-            {s.extras.map((x, i) => <img key={i} src={x} alt="" onClick={() => up({ extras: s.extras.filter((_, j) => j !== i) })} />)}
-            {s.extras.length < 3 && <button onClick={() => extra.current?.click()}>{t('ph.add')}</button>}
-          </div>
-          <input ref={extra} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) readFile(f, (u) => up({ extras: [...s.extras, u] })) }} />
-        </div>
-      )}
       <label className="consent fade-up">
         <input type="checkbox" checked={s.consent} onChange={(e) => { haptic.select(); up({ consent: e.target.checked }) }} />
         <span className="box" />
         <span>{t('ph.consent')} <button className="link inline" onClick={(e) => { e.preventDefault(); onTerms() }}>{t('ph.terms')}</button></span>
       </label>
-      <div className="demo">
-        <span>Демо проверки:</span>
-        <select value={demoErr} onChange={(e) => setDemoErr(e.target.value as PhotoErr | '')}>
-          <option value="">фото подходит</option>
-          <option value="noface">лицо не найдено</option>
-          <option value="many">несколько лиц</option>
-          <option value="small">лицо маленькое</option>
-          <option value="dark">темно / размыто</option>
-          <option value="side">голова повёрнута</option>
-        </select>
-      </div>
     </>
   )
 }

@@ -109,7 +109,7 @@ def process(name, kind, region, text, report):
     if len(bs) != len(lines):
         report.append(f'{name}: found {len(bs)} lines, text has {len(lines)}'); return None
     extra = [[e[1] - y0, e[3] - y0] for e in ERASE.get(name, [])]
-    out = []
+    out, exts = [], []
     for i, (a, b) in enumerate(bs):
         colsum = tm[a:b].sum(0)
         cols = np.where(colsum > 0)[0]
@@ -127,9 +127,13 @@ def process(name, kind, region, text, report):
         if name in RED:  # big decorative letters: match the height, the original face is narrower
             l, t, r, bb = font(fk, 100).getbbox(t0, anchor='ls'); size = 100 * (b - a) / (bb - t)
         l, t, r, bb = font(fk, size).getbbox(t0, anchor='ls')
-        base = a - t  # ink top of the line sits where the old ink top was
+        # baseline: the last row of the letter bodies (descenders give only a few pixels per row)
+        prof = tm[a:b, lx0:lx1].sum(1)
+        body = np.where(prof >= prof.max() * 0.35)[0]
+        base = a + int(body[-1]) + 1
         hdiff = (b - a) - (bb - t)
         if abs(hdiff) > 4: report.append(f'{name} line {i}: height {b-a} vs font {bb-t:.0f}')
+        exts.append((x0 + lx0, x0 + lx1))
         out.append({'t': lines[i], 'x': round(x0 + (lx0 + lx1) / 2, 1), 'y': round(y0 + base, 1), 's': round(size, 2), **({'b': 1} if bold[i] else {})})
     # sizes: lines that were one size in the original should stay one size
     # text colour
@@ -139,7 +143,8 @@ def process(name, kind, region, text, report):
     color = '#%02x%02x%02x' % tuple(int(c) for c in col)
     # erase every dark pixel of the text (also stray lines below), with a halo for the antialiasing
     er = np.zeros_like(tm)
-    for a, b in bs + extra:
+    er[max(0, bs[0][0] - 6):bs[-1][1] + 6] = 1  # every letter (and dot) from the first line to the last
+    for a, b in extra:
         er[max(0, a - 2):b + 2] = 1
     letters = gone[lab].astype(np.uint8)
     for ex in ERASE.get(name, []):
@@ -147,7 +152,12 @@ def process(name, kind, region, text, report):
     soft = cv2.dilate(letters, np.ones((3, 3), np.uint8), iterations=2) & er
     clean = cv2.inpaint(crop, soft * 255, 5, cv2.INPAINT_TELEA)
     cv2.imwrite(os.path.join(ROOT, 'public/m/t', name + '.jpg'), clean, [cv2.IMWRITE_JPEG_QUALITY, 92])
-    return {'font': kind, 'color': color, 'box': region[:4], 'fit': list(region[4:6]) if len(region) > 4 else [region[0] + 3, region[2] - 3], 'lines': out}
+    # new lines never get wider than the widest old line (nor than the box)
+    f0, f1 = (region[4], region[5]) if len(region) > 4 else (region[0] + 3, region[2] - 3)
+    c = (f0 + f1) / 2 if len(region) > 4 else float(np.median([(e[0] + e[1]) / 2 for e in exts]))
+    half = (f1 - f0) / 2 if len(region) > 4 else max(max(c - e[0], e[1] - c) for e in exts) + 2
+    fit = [c - half, c + half]
+    return {'font': kind, 'color': color, 'box': region[:4], 'fit': [int(fit[0]), int(fit[1])], 'lines': out}
 
 def render(name, spec, nameforms, scale=2):
     """Same drawing as the app (src/texts.ts), for checking."""
