@@ -149,6 +149,26 @@ export default {
         return json(req, { jobs })
       }
 
+      if (url.pathname === '/tg-hook' && req.method === 'POST') {
+        if (!env.BOT_TOKEN) return new Response('no', { status: 503 })
+        const want = [...(await hmac(new TextEncoder().encode('hook'), env.BOT_TOKEN))].slice(0, 16).map((x) => x.toString(16).padStart(2, '0')).join('')
+        if (req.headers.get('X-Telegram-Bot-Api-Secret-Token') !== want) return new Response('no', { status: 403 })
+        const upd = (await req.json()) as { message?: { chat: { id: number }; text?: string } }
+        const msg = upd.message
+        if (msg?.text?.startsWith('/start')) {
+          const ref = msg.text.split(' ')[1] || ''
+          await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: msg.chat.id,
+              text: 'Сәлеметсіз бе! Мен Разиямын 🌸\nБалаңыздың бейнесімен жеке ертегі кітабын жасайық.\n\nЗдравствуйте! Я Разия. Давайте сделаем сказку с лицом вашего ребёнка.',
+              reply_markup: { inline_keyboard: [[{ text: '📖 Кітап жасау', web_app: { url: env.SITE + (ref ? `?startapp=${encodeURIComponent(ref)}` : '') } }]] },
+            }),
+          })
+        }
+        return new Response('ok')
+      }
+
       if (url.pathname === '/send-pdf' && req.method === 'POST') {
         if (!env.BOT_TOKEN) return json(req, { error: 'no_bot' }, 503)
         const init = req.headers.get('X-Tg-Init-Data') || ''

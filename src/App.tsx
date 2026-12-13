@@ -954,7 +954,7 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
       </div>
       <button className="share-btn fade-up" onClick={() => {
         haptic.tap()
-        const link = `https://t.me/rosi_ertegi_bot?startapp=ref_demo`
+        const link = `https://t.me/ertegimbot?startapp=ref_demo`
         const text = `${t('b.shareText')} ${link}`
         if (navigator.share) navigator.share({ text }).catch(() => {})
         else navigator.clipboard?.writeText(text).then(() => showToast(t('b.copied')))
