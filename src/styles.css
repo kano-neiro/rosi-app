@@ -299,7 +299,7 @@ p { margin: 0 0 12px; }
 .pg-inner { position: relative; container-type: inline-size; }
 .cover-title { position: absolute; text-align: center; font-weight: 800; line-height: 1.1; animation: titleIn .9s cubic-bezier(.2,.8,.25,1) .25s both; }
 @keyframes titleIn { from { opacity: 0; transform: scale(.92); filter: blur(4px); } }
-.ct-ertegi.ct-girl {
+.ct-gold {
   left: 13%; right: 13%; top: 7.6%; height: 13.5%; display: flex; align-items: center; justify-content: center;
   font-size: 9.6cqw; font-style: italic; letter-spacing: -.3px;
   background: linear-gradient(180deg, #FFF4C2 0%, #F7CF61 45%, #C98A1E 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
@@ -311,7 +311,14 @@ p { margin: 0 0 12px; }
   color: #FBD978; text-shadow: 0 1px 0 #5A1208, 0 0 6px rgba(255,200,90,.35);
   animation: titleIn .9s ease .5s both;
 }
-.ct-ertegi.ct-boy, .ct-damu {
+.ct-blue, .ct-purple {
+  left: 6%; right: 6%; top: 2.5%; height: 12%; display: flex; align-items: center; justify-content: center;
+  font-size: 9.2cqw; letter-spacing: -.2px; color: #2A5FC0;
+  -webkit-text-stroke: 1.9cqw #fff; paint-order: stroke fill;
+  filter: drop-shadow(0 .5cqw 1.2cqw rgba(40,20,80,.35));
+}
+.ct-purple { left: 7%; right: 7%; top: 3.5%; height: 12.5%; color: #8A3CC4; }
+.ct-damu {
   left: 1.5%; right: 1.5%; top: 1%; padding: 4.2cqw 3cqw; border-radius: 4cqw; font-size: 7.4cqw;
   background: rgba(255, 255, 255, .985); color: var(--plum); backdrop-filter: blur(6px); box-shadow: 0 6px 18px rgba(58,35,83,.18);
 }

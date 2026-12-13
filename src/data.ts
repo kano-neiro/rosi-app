@@ -23,17 +23,21 @@ export const FREE_REDOS = 2
 
 export const PRODUCT_CARD: Record<Product, string> = {
   ertegi: m('aiaru_1.jpg'),
-  boyamaq: m('bq_color_1.jpg'),
+  boyamaq: m('bqg_1.jpg'),
   damu: m('damu_cover.jpg'),
 }
 
 export const SHEET_PAGES: Record<Product, string[]> = {
-  ertegi: [m('aiaru_1.jpg'), m('aiaru_3.jpg'), m('aiaru_4.jpg'), m('aiaru_8.jpg')],
-  boyamaq: [m('bq_color_1.jpg'), m('bq_line_1.jpg'), m('bq_color_6.jpg'), m('bq_toc.jpg')],
+  ertegi: [m('aiaru_1.jpg'), m('sanzhar_cover.jpg'), m('aiaru_4.jpg'), m('szc_6.jpg'), m('aiaru_8.jpg'), m('szc_5.jpg')],
+  boyamaq: [m('bqg_1.jpg'), m('szl_5.jpg'), m('bqg_3.jpg'), m('szl_6.jpg'), m('bqg_10.jpg')],
   damu: [m('damu_23.jpg'), m('damu_34.jpg'), m('damu_46.jpg')],
 }
 
-export const GENDER_IMG: Record<Gender, string> = { girl: m('girl.jpg'), boy: m('boy.jpg') }
+// Картинки на шаге «мальчик или девочка»: сразу показываем ту книгу, которую получит ребёнок
+export const GENDER_IMG: Record<'ertegi' | 'boyamaq', Record<Gender, string>> = {
+  ertegi: { girl: m('aiaru_1.jpg'), boy: m('sanzhar_cover.jpg') },
+  boyamaq: { girl: m('bqg_1.jpg'), boy: m('szl_1.jpg') },
+}
 
 export type PreviewPage = { src: string; locked: boolean; cover?: boolean }
 
@@ -45,30 +49,26 @@ export function previewPages(p: Product, g: Gender, age: Age): PreviewPage[] {
       ...['damu_23', 'damu_34', 'damu_46'].filter((x) => x !== c).map((x) => ({ src: m(`${x}_blur.jpg`), locked: true })),
     ]
   }
-  if (p === 'ertegi' && g === 'girl') {
-    return [
-      { src: m('aiaru_1_clean.jpg'), locked: false, cover: true },
-      { src: m('aiaru_2.jpg'), locked: false },
-      ...[3, 4, 5, 6, 7, 8, 9, 10].map((i) => ({ src: m(`aiaru_${i}_blur.jpg`), locked: true })),
-    ]
-  }
-  if (p === 'boyamaq' && g === 'girl') {
-    const rest: PreviewPage[] = []
-    for (let i = 2; i <= 8; i++) rest.push({ src: m(`bq_color_${i}_blur.jpg`), locked: true }, { src: m(`bq_line_${i}_blur.jpg`), locked: true })
-    return [
-      { src: m('bq_color_1.jpg'), locked: false },
-      { src: m('bq_line_1.jpg'), locked: false },
-      { src: m('bq_line_1_blur.jpg'), locked: true },
-      ...rest,
-    ]
-  }
-  // мальчик: сказки для мальчика пока нет, показываем материалы Санжара
+  const book = BOOKS[p === 'boyamaq' ? 'boyamaq' : 'ertegi'][g]
   return [
-    { src: m('sanzhar_cover.jpg'), locked: false, cover: true },
-    { src: m('sz_line_1.jpg'), locked: false },
-    { src: m('sz_line_2_blur.jpg'), locked: true },
-    { src: m('sanzhar_cover_blur.jpg'), locked: true },
+    { src: m(book.cover), locked: false, cover: true },
+    { src: m(book.pages[0]), locked: false },
+    ...book.pages.slice(1).map((f) => ({ src: m(f.replace('.jpg', '_blur.jpg')), locked: true })),
   ]
+}
+
+// Персональные книги: обложка (без названия, имя рисуем сами) и страницы.
+// Девочка: сказка Айару, раскраска Айдай. Мальчик: сказка и раскраска Санжара.
+const range = (pre: string, a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => `${pre}${a + i}.jpg`)
+const BOOKS: Record<'ertegi' | 'boyamaq', Record<Gender, { cover: string; pages: string[] }>> = {
+  ertegi: {
+    girl: { cover: 'aiaru_1_clean.jpg', pages: range('aiaru_', 2, 10) },
+    boy: { cover: 'sanzhar_cover_clean.jpg', pages: range('szc_', 1, 8) },
+  },
+  boyamaq: {
+    girl: { cover: 'bqg_1_clean.jpg', pages: range('bqg_', 2, 10) },
+    boy: { cover: 'sanzhar_cover_clean.jpg', pages: range('szl_', 1, 8) },
+  },
 }
 
 export const WAIT_MEDIA = [
@@ -86,6 +86,14 @@ export const MEDIA = {
 
 // Все страницы готовой книги (без размытия). Лица меняются там, где есть разметка (см. gen.ts).
 export function bookPages(p: Product, g: Gender, age: Age): string[] {
-  if (p === 'ertegi' && g === 'girl') return [m('aiaru_1_clean.jpg'), ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => m(`aiaru_${i}.jpg`))]
-  return previewPages(p, g, age).filter((x) => !x.locked).map((x) => x.src)
+  if (p === 'damu') return previewPages(p, g, age).filter((x) => !x.locked).map((x) => x.src)
+  const book = BOOKS[p][g]
+  return [m(book.cover), ...book.pages.map(m)]
+}
+
+// Как рисуем название на обложке (см. book.ts и .ct-* в CSS).
+export function coverStyle(p: Product, g: Gender): 'gold' | 'blue' | 'purple' | 'damu' {
+  if (p === 'damu') return 'damu'
+  if (g === 'boy') return 'blue'
+  return p === 'ertegi' ? 'gold' : 'purple'
 }

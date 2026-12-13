@@ -5,7 +5,7 @@ import type { Lang } from './i18n'
 import { declineName, validName } from './declension'
 import type { NameForms } from './declension'
 import {
-  BUNDLE_PRICE, CITIES, DELIVERY, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, SHEET_PAGES, WAIT_MEDIA, minPrice, previewPages, bookPages,
+  BUNDLE_PRICE, CITIES, DELIVERY, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, SHEET_PAGES, WAIT_MEDIA, minPrice, previewPages, bookPages, coverStyle,
 } from './data'
 import type { Age, Format, Gender, Product } from './data'
 import { haptic, startParam, tg } from './tg'
@@ -326,7 +326,7 @@ export default function App() {
             {(['girl', 'boy'] as Gender[]).map((g, i) => (
               <button key={g} className={`gcard fade-up ${s.gender === g ? 'sel' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
                 onClick={() => { haptic.tap(); up({ gender: g }); setTimeout(() => go('name'), 180) }}>
-                <img src={GENDER_IMG[g]} alt="" />
+                <img src={GENDER_IMG[s.product === 'boyamaq' ? 'boyamaq' : 'ertegi'][g]} alt="" />
                 <b>{t(`g.${g}`)}</b>
               </button>
             ))}
@@ -376,7 +376,7 @@ export default function App() {
         <h1 className="fade-up">{t('f.title')}</h1>
         <div className="formats">
           <button className={`fcard fade-up ${s.format === 'print' && !s.bundle ? 'sel' : ''}`} onClick={() => pick(false)}>
-            <img className="f-img" src={PRODUCT_CARD[prod]} alt="" />
+            <img className="f-img" src={previewPages(prod, s.gender || 'girl', s.age || '34')[0].src.replace('_clean', '')} alt="" />
             <div className="f-body"><b>{t(`cover.${prod}`, { gen: forms.gen })}</b><span>{t('f.print.line')}</span>
               <div className="price">{fmt(pr.print || 0)} ₸</div></div>
             <span className="radio" />
@@ -855,6 +855,7 @@ function Preview({ t, s, forms, onRedo, onNewPhoto }: { t: T; s: State; forms: N
   const product = s.product || 'ertegi'
   const title = t(`cover.${product}`, { gen: forms.gen })
   const isDamu = product === 'damu'
+  const cstyle = coverStyle(product, s.gender || 'girl')
   return (
     <div className="preview">
       <Sparkles />
@@ -865,8 +866,8 @@ function Preview({ t, s, forms, onRedo, onNewPhoto }: { t: T; s: State; forms: N
           <div key={i} className={`page ${pg.locked ? 'locked' : ''}`}>
             <div className="pg-inner">
               <img src={s.gen[pg.src] || pg.src} alt="" />
-              {pg.cover && <div className={`cover-title ct-${product} ct-${s.gender}`}>{title}</div>}
-              {pg.cover && product === 'ertegi' && s.gender === 'girl' && <div className="cover-ribbon">Жаңа жылыңмен, {forms.nom}!</div>}
+              {pg.cover && <div className={`cover-title ct-${cstyle}`}>{title}</div>}
+              {pg.cover && cstyle === 'gold' && <div className="cover-ribbon">Жаңа жылыңмен, {forms.nom}!</div>}
             </div>
             {pg.locked && (
               <div className="lock">
@@ -901,7 +902,7 @@ function Payment({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
     <>
       <h1 className="fade-up">{t('pay.title')}</h1>
       <div className="summary fade-up">
-        <img src={previewPages(product, s.gender || 'girl', s.age || '34')[0].src} alt="" />
+        <img src={previewPages(product, s.gender || 'girl', s.age || '34')[0].src.replace('_clean', '')} alt="" />
         <div>
           <b>{s.bundle ? t('f.bundle') : t(`cover.${product}`, { gen: forms.gen })}</b>
           <span>{s.bundle ? t('promo') : isPrint ? t('f.print') : t('f.pdf')}</span>
@@ -989,8 +990,9 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
 async function finalPages(t: T, b: Book) {
   const out: string[] = []
   for (const src of b.pages || []) out.push((await getPage(b.id, src).catch(() => undefined)) || src)
-  if (b.product === 'ertegi' && b.gender === 'girl' && out.length)
-    out[0] = await burnCover(out[0], t('cover.ertegi', { gen: b.forms.gen }), `Жаңа жылыңмен, ${b.forms.nom}!`)
+  const st = coverStyle(b.product, b.gender)
+  if (st !== 'damu' && out.length)
+    out[0] = await burnCover(out[0], st, t(`cover.${b.product}`, { gen: b.forms.gen }), st === 'gold' ? `Жаңа жылыңмен, ${b.forms.nom}!` : undefined)
   return out
 }
 

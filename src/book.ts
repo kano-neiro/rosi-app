@@ -14,8 +14,16 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, max: number) {
   return lines
 }
 
-/** Girl fairy-tale cover: gold title on top and the name on the red ribbon, same as the preview. */
-export async function burnCover(src: string, title: string, ribbon: string) {
+export type CoverStyle = 'gold' | 'blue' | 'purple'
+// Title box as parts of the page: top, height; side margin. Same numbers as the .ct-* CSS.
+const BOX: Record<CoverStyle, { top: number; h: number; side: number; size: number }> = {
+  gold: { top: 0.076, h: 0.135, side: 0.13, size: 0.096 },
+  blue: { top: 0.025, h: 0.12, side: 0.06, size: 0.092 },
+  purple: { top: 0.035, h: 0.125, side: 0.07, size: 0.092 },
+}
+
+/** Burns the book title (and the gold ribbon line on the girl fairy tale) into the cover. */
+export async function burnCover(src: string, style: CoverStyle, title: string, ribbon?: string) {
   await document.fonts?.load('italic 800 40px Nunito').catch(() => {})
   const img = await loadImg(src)
   const W = img.naturalWidth, H = img.naturalHeight
@@ -23,30 +31,44 @@ export async function burnCover(src: string, title: string, ribbon: string) {
   const ctx = c.getContext('2d')!
   ctx.drawImage(img, 0, 0)
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-
-  let size = W * 0.096
-  ctx.font = `italic 800 ${size}px Nunito, sans-serif`
-  let lines = wrap(ctx, title, W * 0.74)
-  while (lines.length * size * 1.1 > H * 0.135 && size > W * 0.05) {
-    size *= 0.92; ctx.font = `italic 800 ${size}px Nunito, sans-serif`; lines = wrap(ctx, title, W * 0.74)
+  const bx = BOX[style]
+  const font = (px: number) => `${style === 'gold' ? 'italic ' : ''}800 ${px}px Nunito, sans-serif`
+  let size = W * bx.size
+  const maxW = W * (1 - bx.side * 2)
+  ctx.font = font(size)
+  let lines = wrap(ctx, title, maxW)
+  while ((lines.length * size * 1.1 > H * bx.h || lines.some((l) => ctx.measureText(l).width > maxW)) && size > W * 0.04) {
+    size *= 0.92; ctx.font = font(size); lines = wrap(ctx, title, maxW)
   }
-  const cy = H * (0.076 + 0.135 / 2)
+  const cy = H * (bx.top + bx.h / 2)
   const top = cy - (lines.length - 1) * size * 0.55
-  const g = ctx.createLinearGradient(0, cy - size, 0, cy + size)
-  g.addColorStop(0, '#FFF4C2'); g.addColorStop(0.45, '#F7CF61'); g.addColorStop(1, '#C98A1E')
   lines.forEach((l, i) => {
     const y = top + i * size * 1.1
-    ctx.fillStyle = '#6B3F08'; ctx.fillText(l, W / 2, y + size * 0.06)
-    ctx.save(); ctx.shadowColor = 'rgba(255,210,110,.45)'; ctx.shadowBlur = size * 0.3
-    ctx.fillStyle = g; ctx.fillText(l, W / 2, y); ctx.restore()
+    if (style === 'gold') {
+      const g = ctx.createLinearGradient(0, y - size / 2, 0, y + size / 2)
+      g.addColorStop(0, '#FFF4C2'); g.addColorStop(0.45, '#F7CF61'); g.addColorStop(1, '#C98A1E')
+      ctx.fillStyle = '#6B3F08'; ctx.fillText(l, W / 2, y + size * 0.06)
+      ctx.save(); ctx.shadowColor = 'rgba(255,210,110,.45)'; ctx.shadowBlur = size * 0.3
+      ctx.fillStyle = g; ctx.fillText(l, W / 2, y); ctx.restore()
+    } else {
+      // white outline + soft shadow, like the original printed covers
+      ctx.lineJoin = 'round'
+      ctx.save(); ctx.shadowColor = 'rgba(40,20,80,.35)'; ctx.shadowBlur = size * 0.25; ctx.shadowOffsetY = size * 0.05
+      ctx.lineWidth = size * 0.2; ctx.strokeStyle = '#fff'; ctx.strokeText(l, W / 2, y); ctx.restore()
+      const g = ctx.createLinearGradient(0, y - size / 2, 0, y + size / 2)
+      if (style === 'blue') { g.addColorStop(0, '#3F86E8'); g.addColorStop(1, '#1D4FA6') } else { g.addColorStop(0, '#B04FD6'); g.addColorStop(1, '#6A2AA8') }
+      ctx.fillStyle = g; ctx.fillText(l, W / 2, y)
+    }
   })
 
-  let rs = W * 0.052
-  ctx.font = `italic 800 ${rs}px Nunito, sans-serif`
-  while (ctx.measureText(ribbon).width > W * 0.6 && rs > W * 0.03) { rs *= 0.94; ctx.font = `italic 800 ${rs}px Nunito, sans-serif` }
-  const ry = H * (0.897 + 0.054 / 2)
-  ctx.fillStyle = '#5A1208'; ctx.fillText(ribbon, W / 2, ry + rs * 0.06)
-  ctx.fillStyle = '#FBD978'; ctx.fillText(ribbon, W / 2, ry)
+  if (ribbon) {
+    let rs = W * 0.052
+    ctx.font = `italic 800 ${rs}px Nunito, sans-serif`
+    while (ctx.measureText(ribbon).width > W * 0.6 && rs > W * 0.03) { rs *= 0.94; ctx.font = `italic 800 ${rs}px Nunito, sans-serif` }
+    const ry = H * (0.897 + 0.054 / 2)
+    ctx.fillStyle = '#5A1208'; ctx.fillText(ribbon, W / 2, ry + rs * 0.06)
+    ctx.fillStyle = '#FBD978'; ctx.fillText(ribbon, W / 2, ry)
+  }
   return c.toDataURL('image/jpeg', 0.9)
 }
 

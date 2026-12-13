@@ -24,25 +24,64 @@ const MAX_PHOTO = 6 * 1024 * 1024
 const EXPIRES = '86400'
 
 // Template face crops served by the site. Only these ids are accepted.
-const PAGES: Record<string, { file: string; hint: string }> = {
-  aiaru_1: { file: 'faces/aiaru_1.jpg', hint: 'a winter fairy-tale princess in a blue fur cape holding a teddy bear, with a snowflake tiara' },
-  aiaru_2: { file: 'faces/aiaru_2.jpg', hint: 'a princess in a yellow ball gown with a golden tiara, in a pink palace room' },
-  aiaru_3: { file: 'faces/aiaru_3.jpg', hint: 'a girl in a light blue dress with big red hair bows, looking down at a sweet in her hands' },
-  aiaru_4: { file: 'faces/aiaru_4.jpg', hint: 'a girl in a purple dress with red flowers in her hair, looking at a tiny doll' },
-  aiaru_5: { file: 'faces/aiaru_5.jpg', hint: 'a girl in a green dress with a big red flower in her hair, holding a teddy bear and looking down' },
-  aiaru_6: { file: 'faces/aiaru_6.jpg', hint: 'a smiling girl in a light blue ballet dress with blue hair bows, dancing' },
-  aiaru_7: { file: 'faces/aiaru_7.jpg', hint: 'a smiling girl with a small tiara and long wavy hair in a peach ball gown, dancing' },
-  aiaru_8: { file: 'faces/aiaru_8.jpg', hint: 'a smiling girl with a golden tiara and long wavy hair in a red ball gown, dancing' },
-  aiaru_9: { file: 'faces/aiaru_9.jpg', hint: 'a smiling girl with a small tiara in a rainbow dress, seen slightly from the side, pointing' },
-}
+// style: 'paint' = colored storybook page, 'line' = black-and-white coloring page.
+type Tpl = { file: string; hint: string; style: 'paint' | 'line' }
+const P = (file: string, hint: string, style: Tpl['style'] = 'paint'): Tpl => ({ file: `faces/${file}.jpg`, hint, style })
 
-const prompt = (hint: string) =>
-  `Image 1 is a crop of a painted children's storybook illustration showing ${hint}. ` +
-  `Image 2 is a photo of a real child. Edit image 1: replace only the child's face with the face of the child from image 2. ` +
-  `Keep the child from image 2 clearly recognizable: face shape, eyes, eyebrows, nose, mouth, smile, skin tone and hair color. ` +
-  `Paint the new face in exactly the same soft painterly illustration style, lighting and colors as image 1, so it looks like part of the original artwork. ` +
-  `Keep everything else in image 1 unchanged: the hairstyle shape, tiara and hair accessories, clothes, toys, hands, background, pose, head angle, head size and position, framing. ` +
-  `Return the whole image 1 with the same composition, only the face changed. No text.`
+const BOY = [
+  'a little boy in a golden crown and a royal cape, raising his fist like a brave king',
+  'a little boy explorer in a cap with a badge and a jacket, holding a map, in a forest',
+  'a little boy in a cap and a jacket with gloves, pointing at a little bird',
+  'a little boy in a cap and a jacket drinking from a water bottle, in a forest',
+  'a little boy superhero with an eye mask, raising his fist',
+  'a little boy astronaut in a space helmet and a spacesuit',
+  'a little boy painter in a beret holding a paintbrush',
+  'a little boy in an embroidered Kazakh skullcap, smiling with his family around him',
+]
+const GIRL_BQ = [
+  'a curly-haired little girl with flower hair clips in a princess dress, holding a magic wand next to a mirror',
+  'a curly-haired little girl in a cap with goggles, holding a map',
+  'a curly-haired little girl with flower hair clips, smiling',
+  'a curly-haired little girl with a flower hair clip, her hand on her head, smiling',
+  'a curly-haired little girl with flower hair clips, smiling with an open mouth',
+  'a curly-haired little girl with a flower hair clip, wearing a backpack, smiling',
+  'a curly-haired little girl with a flower hair clip, smiling widely',
+  'a curly-haired little girl smiling, next to her mother',
+]
+
+const PAGES: Record<string, Tpl> = {
+  aiaru_1: P('aiaru_1', 'a winter fairy-tale princess in a blue fur cape holding a teddy bear, with a snowflake tiara'),
+  aiaru_2: P('aiaru_2', 'a princess in a yellow ball gown with a golden tiara, in a pink palace room'),
+  aiaru_3: P('aiaru_3', 'a girl in a light blue dress with big red hair bows, looking down at a sweet in her hands'),
+  aiaru_4: P('aiaru_4', 'a girl in a purple dress with red flowers in her hair, looking at a tiny doll'),
+  aiaru_5: P('aiaru_5', 'a girl in a green dress with a big red flower in her hair, holding a teddy bear and looking down'),
+  aiaru_6: P('aiaru_6', 'a smiling girl in a light blue ballet dress with blue hair bows, dancing'),
+  aiaru_7: P('aiaru_7', 'a smiling girl with a small tiara and long wavy hair in a peach ball gown, dancing'),
+  aiaru_8: P('aiaru_8', 'a smiling girl with a golden tiara and long wavy hair in a red ball gown, dancing'),
+  aiaru_9: P('aiaru_9', 'a smiling girl with a small tiara in a rainbow dress, seen slightly from the side, pointing'),
+  szcover: P('szcover', 'a smiling little boy in a golden crown and a royal cape, sitting on the grass with a book and a puppy'),
+  bqgcover: P('bqgcover', 'a smiling little girl with a small golden crown and a pink dress, holding a coloring book'),
+}
+BOY.forEach((h, i) => {
+  PAGES[`szc_${i + 1}`] = P(`szc_${i + 1}`, h)
+  PAGES[`szl_${i + 1}`] = P(`szl_${i + 1}`, h, 'line')
+})
+GIRL_BQ.forEach((h, i) => { PAGES[`bqg_${i + 2}`] = P(`bqg_${i + 2}`, h, 'line') })
+
+const prompt = (t: Tpl) => t.style === 'line'
+  ? `Image 1 is a crop of a black-and-white children's coloring book page (clean black outline drawing on white, no color) showing ${t.hint}. ` +
+    `Image 2 is a photo of a real child. Edit image 1: redraw only the child's face so it looks like the child from image 2. ` +
+    `Keep the child from image 2 clearly recognizable: face shape, eyes, eyebrows, nose, mouth and smile. ` +
+    `Draw the new face as clean black outlines on white, with the same line thickness and the same simple cartoon coloring-book style as image 1. ` +
+    `No color, no gray, no shading, no photo texture: pure black lines on white paper, ready to be colored with pencils. ` +
+    `Keep everything else in image 1 unchanged: the hair outline, hats, hair accessories, clothes, hands, objects, background, pose, head angle, head size and position, framing. ` +
+    `Return the whole image 1 with the same composition, only the face changed. No text.`
+  : `Image 1 is a crop of a painted children's storybook illustration showing ${t.hint}. ` +
+    `Image 2 is a photo of a real child. Edit image 1: replace only the child's face with the face of the child from image 2. ` +
+    `Keep the child from image 2 clearly recognizable: face shape, eyes, eyebrows, nose, mouth, smile, skin tone and hair color. ` +
+    `Paint the new face in exactly the same soft painterly illustration style, lighting and colors as image 1, so it looks like part of the original artwork. ` +
+    `Keep everything else in image 1 unchanged: the hairstyle shape, crown or hat and hair accessories, clothes, toys, hands, background, pose, head angle, head size and position, framing. ` +
+    `Return the whole image 1 with the same composition, only the face changed. No text.`
 
 // Simple per-isolate limiter. Good enough for testing; real limits come with orders.
 const hits = new Map<string, number[]>()
@@ -98,7 +137,7 @@ async function uploadPhoto(env: Env, file: File) {
 async function submit(env: Env, page: string, photoUrl: string) {
   const tpl = PAGES[page]
   const body = {
-    prompt: prompt(tpl.hint),
+    prompt: prompt(tpl),
     image_urls: [new URL(tpl.file, env.SITE).toString(), photoUrl],
     aspect_ratio: '1:1',
     resolution: '1k',
@@ -139,7 +178,7 @@ export default {
 
         const form = await req.formData()
         const photo = form.get('photo')
-        const pages = String(form.get('pages') || '').split(',').filter((p) => p in PAGES).slice(0, 4)
+        const pages = String(form.get('pages') || '').split(',').filter((p) => p in PAGES).slice(0, 12)
         if (!(photo instanceof File) || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.type) || photo.size > MAX_PHOTO || photo.size < 5000)
           return json(req, { error: 'photo' }, 400)
         if (!pages.length) return json(req, { error: 'pages' }, 400)
