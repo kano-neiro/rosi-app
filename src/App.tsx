@@ -33,6 +33,7 @@ type State = {
   delivery: { name: string; phone: string; city: string; addr: string; note: string }
   books: Book[]; source: string
   gen: Record<string, string>
+  photoOk?: boolean
 }
 
 const KEY = 'rosi-proto-v1'
@@ -49,7 +50,8 @@ const initial: State = {
 function load(): State {
   try {
     const s = localStorage.getItem(KEY)
-    if (s) return { ...initial, ...JSON.parse(s) }
+    // Каждый запуск начинается с приветствия Разии, как у нового клиента. Сохраняем только язык и готовые книги.
+    if (s) { const o = JSON.parse(s) as Partial<State>; return { ...initial, lang: o.lang || initial.lang, books: o.books || [] } }
   } catch { /* ignore */ }
   return initial
 }
@@ -336,7 +338,7 @@ export default function App() {
   /* ---------- 5. Photo ---------- */
   if (s.screen === 'photo') {
     body = <PhotoStep t={t} s={s} forms={forms} up={up} onTerms={() => setTerms(true)} />
-    main = <MainBtn label={t('ph.cta')} disabled={!s.photo || !s.consent || !(window as unknown as { __photoOk?: boolean }).__photoOk}
+    main = <MainBtn label={t('ph.cta')} disabled={!s.photo || !s.consent || !s.photoOk}
       onClick={() => go('waiting')} />
   }
 
@@ -657,7 +659,7 @@ function PhotoStep({ t, s, forms, up, onTerms }: { t: T; s: State; forms: NameFo
   const cam = useRef<HTMLInputElement>(null)
   const gal = useRef<HTMLInputElement>(null)
   const extra = useRef<HTMLInputElement>(null)
-  ;(window as unknown as { __photoOk?: boolean }).__photoOk = status === 'ok'
+  useEffect(() => { if (!!s.photoOk !== (status === 'ok')) up({ photoOk: status === 'ok' }) }, [status])
 
   const readFile = (f: File, cb: (url: string, w: number, h: number) => void) => {
     const r = new FileReader()
