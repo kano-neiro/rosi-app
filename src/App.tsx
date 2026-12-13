@@ -10,18 +10,22 @@ import {
 import type { Age, Format, Gender, Product } from './data'
 import { haptic, startParam, tg } from './tg'
 import * as music from './music'
-import { canSwap, checkJob, faceFor, sendPdf, submitSwap, swapFaces } from './gen'
-import type { Job, SwapError } from './gen'
+import { canSwap, dataUrlToBlob, sendPdf as sendPdfToChat } from './gen'
+import type { SwapError } from './gen'
+import { composeDone, createOrder, fetchOrder, fetchOrders, pageSrc, resendPdf } from './api'
+import type { ServerOrder } from './api'
 import { getPage, savePage, deleteBook } from './store'
-import { burnCover, makePdf } from './book'
+import { burnCover, makePdf, titleLayer } from './book'
 
-type Screen = 'welcome' | 'product' | 'hero' | 'name' | 'photo' | 'waiting' | 'preview' | 'format' | 'delivery' | 'payment' | 'thanks' | 'books'
+type Screen = 'welcome' | 'hero' | 'product' | 'age' | 'name' | 'photo' | 'waiting' | 'preview' | 'format' | 'delivery' | 'payment' | 'thanks' | 'books'
 type PhotoErr = 'noface' | 'many' | 'small' | 'dark' | 'side'
 type PhotoStatus = 'idle' | 'checking' | 'ok' | PhotoErr
 type BookStatus = 'drawing' | 'pdf' | 'accepted' | 'printing' | 'shipping' | 'delivered'
 type Book = {
   id: string; product: Product; gender: Gender; age: Age; forms: NameForms; format: Format; status: BookStatus; cover: string; created: number
-  pages?: string[]; jobs?: Job[]; fails?: number; ready?: boolean
+  pages?: string[]; ready?: boolean
+  // drawn on our server: progress and PDF come from there
+  serverId?: string; done?: number; total?: number; pdf?: boolean; failed?: boolean
 }
 
 type State = {
@@ -34,6 +38,8 @@ type State = {
   books: Book[]; source: string
   gen: Record<string, string>
   photoOk?: boolean
+  // the preview drawing on the server (survives closing the app)
+  previewOrder?: string | null; previewFor?: string
 }
 
 const KEY = 'rosi-proto-v1'
@@ -54,15 +60,28 @@ function load(): State {
       const o = JSON.parse(s) as Partial<State> & { ts?: number }
       // Начатый заказ (выбран продукт и дальше) продолжаем с того же шага, если прошло меньше 3 дней.
       // Во всех остальных случаях начинаем с приветствия Разии. Язык и готовые книги храним всегда.
-      const MID: Screen[] = ['hero', 'name', 'photo', 'waiting', 'preview', 'format', 'delivery', 'payment']
-      if (o.screen && MID.includes(o.screen) && o.product && Date.now() - (o.ts || 0) < 3 * 86400_000) {
-        const screen: Screen = o.screen === 'waiting' ? (o.gen && Object.keys(o.gen).length ? 'preview' : 'photo') : o.screen
+      const MID: Screen[] = ['product', 'age', 'name', 'photo', 'waiting', 'preview', 'format', 'delivery', 'payment']
+      if (o.screen && MID.includes(o.screen) && o.gender && Date.now() - (o.ts || 0) < 3 * 86400_000) {
+        // the preview keeps drawing on the server: come back to the waiting screen and pick it up
+        const screen: Screen = o.screen === 'waiting' && !o.previewOrder ? (o.gen && Object.keys(o.gen).length ? 'preview' : 'photo') : o.screen
         return { ...initial, ...o, screen }
       }
       return { ...initial, lang: o.lang || initial.lang, books: o.books || [] }
     }
   } catch { /* ignore */ }
   return initial
+}
+
+function fromServer(so: ServerOrder): Book {
+  const product = (so.product === 'boyamaq' ? 'boyamaq' : 'ertegi') as Product
+  const gender = (so.gender === 'boy' ? 'boy' : 'girl') as Gender
+  const ready = so.status === 'ready'
+  return {
+    id: so.id.slice(0, 8), serverId: so.id, product, gender, age: '34',
+    forms: { ...declineName(so.nom || ''), nom: so.nom || '' } as NameForms,
+    format: 'print', status: ready ? 'accepted' : 'drawing', cover: pageSrc(so.pages[0]?.src || ''), created: so.created,
+    pages: so.pages.map((p) => pageSrc(p.src)), done: so.done, total: so.total, pdf: so.pdf, ready, failed: so.status === 'failed',
+  }
 }
 
 const orderTotal = (s: State) => {
@@ -208,45 +227,40 @@ export default function App() {
     return () => clearTimeout(id)
   }, [s.books, s.lang])
 
-  // real books: keep checking the page jobs until every page is drawn (survives closing the app)
-  const busy = useRef(false)
+  // books drawn on the server: keep their progress fresh, tell when one is ready
+  const sBooks = useRef(s.books); sBooks.current = s.books
+  const lang = useRef(s.lang); lang.current = s.lang
+  const syncBooks = async () => {
+    const list = await fetchOrders()
+    if (!list) return
+    const books = list.filter((o) => o.kind === 'book')
+    let readyNow = false
+    setS((o) => {
+      const known = new Set(o.books.map((b) => b.serverId).filter(Boolean))
+      const merged = o.books.map((b) => {
+        const so = b.serverId && books.find((x) => x.id === b.serverId)
+        if (!so) return b
+        const ready = so.status === 'ready'
+        if (ready && !b.ready) readyNow = true
+        return { ...b, done: so.done, total: so.total, pdf: so.pdf, ready, failed: so.status === 'failed', status: ready ? (b.format === 'print' ? (b.status === 'drawing' ? 'accepted' : b.status) : 'pdf') : b.status } as Book
+      })
+      // books made on another phone or before an update
+      const extra: Book[] = books.filter((so) => !known.has(so.id)).map((so) => fromServer(so))
+      return { ...o, books: [...extra, ...merged].sort((x, y) => y.created - x.created) }
+    })
+    if (readyNow) { haptic.ok(); showToast(tr(lang.current, 'b.ready')) }
+  }
   useEffect(() => {
-    const id = setInterval(async () => {
-      if (busy.current) return
-      const work = s.books.filter((b) => b.jobs && b.jobs.length)
-      if (!work.length) return
-      busy.current = true
-      try {
-        for (const b of work) {
-          for (const job of b.jobs!) {
-            let res: string | 'wait' | 'retry'
-            try { res = await checkJob(job) } catch { res = 'retry' }
-            if (res === 'wait') continue
-            if (res === 'retry') {
-              // one more try with the same photo, then give up on that page (the template stays)
-              const photo = s.photo
-              const again = photo && (b.fails || 0) < 3 ? await submitSwap(photo, [job.src]).catch(() => []) : []
-              setS((o) => ({ ...o, books: o.books.map((x) => x.id !== b.id ? x : { ...x, fails: (x.fails || 0) + 1, jobs: [...(x.jobs || []).filter((j) => j.id !== job.id), ...again] }) }))
-              continue
-            }
-            await savePage(b.id, job.src, res)
-            setS((o) => ({ ...o, books: o.books.map((x) => x.id !== b.id ? x : { ...x, jobs: (x.jobs || []).filter((j) => j.id !== job.id) }) }))
-          }
-        }
-      } finally { busy.current = false }
-    }, 4000)
+    syncBooks()
+    const id = setInterval(() => {
+      if (sBooks.current.some((b) => b.serverId && !b.ready && !b.failed) || s.screen === 'books') syncBooks()
+    }, 5000)
     return () => clearInterval(id)
-  }, [s.books, s.photo])
-  useEffect(() => {
-    const done = s.books.filter((b) => b.pages && b.jobs && !b.jobs.length && !b.ready)
-    if (!done.length) return
-    setS((o) => ({ ...o, books: o.books.map((b) => done.some((d) => d.id === b.id) ? { ...b, ready: true, status: b.format === 'print' ? 'accepted' : 'pdf' } : b) }))
-    haptic.ok(); showToast(tr(s.lang, 'b.ready'))
-  }, [s.books])
+  }, [s.screen])
 
   const isDamu = s.product === 'damu'
-  const flow: Screen[] = isDamu ? ['product', 'hero', 'name', 'preview'] : ['product', 'hero', 'name', 'photo', 'preview']
-  const dotLabels = isDamu ? ['dots.product', 'dots.hero', 'dots.name', 'dots.preview'] : ['dots.product', 'dots.hero', 'dots.name', 'dots.photo', 'dots.preview']
+  const flow: Screen[] = isDamu ? ['hero', 'product', 'age', 'name', 'preview'] : ['hero', 'product', 'name', 'photo', 'preview']
+  const dotLabels = isDamu ? ['dots.hero', 'dots.product', 'dots.age', 'dots.name', 'dots.preview'] : ['dots.hero', 'dots.product', 'dots.name', 'dots.photo', 'dots.preview']
   const dotIndex = s.screen === 'waiting' ? 3 : flow.indexOf(s.screen)
   const showDots = dotIndex >= 0
 
@@ -270,8 +284,8 @@ export default function App() {
 
   /* ---------- 1. Welcome ---------- */
   if (s.screen === 'welcome') {
-    body = <Welcome t={t} lang={s.lang} hasBooks={s.books.length > 0} onBooks={() => go('books')} />
-    main = <MainBtn label={t('w.cta')} onClick={() => go('product')} />
+    body = <Welcome t={t} lang={s.lang} books={s.books} onBooks={() => go('books')} />
+    main = <MainBtn label={t('w.cta')} onClick={() => go('hero')} />
   }
 
   /* ---------- 2. Product ---------- */
@@ -285,7 +299,7 @@ export default function App() {
           {cards.map((p, i) => (
             <button key={p} className={`pcard fade-up ${s.product === p ? 'sel' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
               onClick={() => { haptic.tap(); setSheet(p) }}>
-              <img src={PRODUCT_CARD[p]} alt="" />
+              <img src={PRODUCT_CARD[p][s.gender || 'girl']} alt="" />
               <div className="pc-text">
                 <b>{t(`p.${p}`)}</b>
                 <span>{t(`p.${p}.line`)}</span>
@@ -299,41 +313,42 @@ export default function App() {
     )
   }
 
-  /* ---------- 3. Hero / Age ---------- */
+  /* ---------- 2. Hero: boy or girl (the very first choice) ---------- */
   if (s.screen === 'hero') {
-    if (isDamu) {
-      const ages: Age[] = ['23', '34', '46']
-      body = (
-        <>
-          <Razia text={t('a.razia')} />
-          <h1 className="fade-up">{t('a.title')}</h1>
-          <div className="ages">
-            {ages.map((a, i) => (
-              <button key={a} className={`age fade-up ${s.age === a ? 'sel' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
-                onClick={() => { haptic.tap(); up({ age: a }); setTimeout(() => go('name'), 180) }}>
-                <b>{t(`a.${a}`)}</b>{a === '46' && <span>{t('a.46.sub')}</span>}
-              </button>
-            ))}
-          </div>
-        </>
-      )
-    } else {
-      body = (
-        <>
-          <Razia text={t('g.razia')} />
-          <h1 className="fade-up">{t('g.title')}</h1>
-          <div className="genders">
-            {(['girl', 'boy'] as Gender[]).map((g, i) => (
-              <button key={g} className={`gcard fade-up ${s.gender === g ? 'sel' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
-                onClick={() => { haptic.tap(); up({ gender: g }); setTimeout(() => go('name'), 180) }}>
-                <img src={GENDER_IMG[s.product === 'boyamaq' ? 'boyamaq' : 'ertegi'][g]} alt="" />
-                <b>{t(`g.${g}`)}</b>
-              </button>
-            ))}
-          </div>
-        </>
-      )
-    }
+    body = (
+      <>
+        <Razia text={t('g.razia')} />
+        <h1 className="fade-up">{t('g.title')}</h1>
+        <div className="genders">
+          {(['girl', 'boy'] as Gender[]).map((g, i) => (
+            <button key={g} className={`gcard fade-up ${s.gender === g ? 'sel' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
+              onClick={() => { haptic.tap(); up({ gender: g, previewOrder: null, gen: {} }); setTimeout(() => go('product'), 180) }}>
+              <img src={GENDER_IMG[g]} alt="" />
+              <b>{t(`g.${g}`)}</b>
+            </button>
+          ))}
+        </div>
+      </>
+    )
+  }
+
+  /* ---------- 3b. Age (only for Даму әлемі) ---------- */
+  if (s.screen === 'age') {
+    const ages: Age[] = ['23', '34', '46']
+    body = (
+      <>
+        <Razia text={t('a.razia')} />
+        <h1 className="fade-up">{t('a.title')}</h1>
+        <div className="ages">
+          {ages.map((a, i) => (
+            <button key={a} className={`age fade-up ${s.age === a ? 'sel' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
+              onClick={() => { haptic.tap(); up({ age: a }); setTimeout(() => go('name'), 180) }}>
+              <b>{t(`a.${a}`)}</b>{a === '46' && <span>{t('a.46.sub')}</span>}
+            </button>
+          ))}
+        </div>
+      </>
+    )
   }
 
   /* ---------- 4. Name ---------- */
@@ -353,15 +368,16 @@ export default function App() {
 
   /* ---------- 6. Waiting ---------- */
   if (s.screen === 'waiting') {
-    body = <Waiting t={t} s={s} forms={forms} onDone={(gen) => { haptic.ok(); setS((o) => ({ ...o, gen: gen || o.gen, screen: 'preview' })) }}
+    body = <Waiting t={t} s={s} forms={forms} onOrder={(id, key) => up({ previewOrder: id, previewFor: key })}
+      onDone={(gen) => { haptic.ok(); setS((o) => ({ ...o, gen: gen || o.gen, screen: 'preview' })) }}
       onFail={() => { haptic.err(); setS((o) => ({ ...o, redos: Math.min(FREE_REDOS, o.redos + 1) })) }} onNewPhoto={() => go('photo')} />
   }
 
   /* ---------- 7. Preview ---------- */
   if (s.screen === 'preview') {
     body = <Preview t={t} s={s} forms={forms}
-      onRedo={() => { if (s.redos > 0) { up({ redos: s.redos - 1 }); go('waiting') } }}
-      onNewPhoto={() => go('photo')} />
+      onRedo={() => { if (s.redos > 0) { up({ redos: s.redos - 1, previewOrder: null }); go('waiting') } }}
+      onNewPhoto={() => { up({ previewOrder: null }); go('photo') }} />
     main = <MainBtn label={t('pv.cta')} onClick={() => { if (isDamu) { up({ format: 'pdf', bundle: false }); go('payment') } else go('format') }} />
   }
 
@@ -437,26 +453,43 @@ export default function App() {
     main = <PayBtn label={TEST_MODE ? t('pay.test') : t('pay.cta', { total: fmt(total) })} onPaid={async () => {
       haptic.ok()
       const g = s.gender || 'girl', a = s.age || '34'
-      const mk = (product: Product): Book => {
+      const main = s.product || 'ertegi'
+      const products: Product[] = s.bundle ? [main, main === 'ertegi' ? 'boyamaq' : 'ertegi'] : [main]
+      const list: Book[] = []
+      for (const product of products) {
         const pages = bookPages(product, g, a)
         const real = !!s.photo && canSwap(pages)
-        return {
+        const b: Book = {
           id: Math.random().toString(36).slice(2, 8), product, gender: g, age: a, forms,
           format: s.format || 'pdf', status: real ? 'drawing' : s.format === 'print' ? 'accepted' : 'drawing',
-          cover: previewPages(product, g, a)[0].src, created: Date.now(),
-          ...(real ? { pages, jobs: [] } : {}),
+          cover: s.gen[pages[0]] || previewPages(product, g, a)[0].src.replace('_clean', ''), created: Date.now(),
+          ...(real ? { pages } : {}),
         }
-      }
-      const main = s.product || 'ertegi'
-      const list = s.bundle ? [mk(main), mk(main === 'ertegi' ? 'boyamaq' : 'ertegi')] : [mk(main)]
-      // pages already drawn for the preview are reused, the rest are started now
-      for (const b of list) {
-        if (!b.pages) continue
-        for (const src of b.pages) if (s.gen[src]) await savePage(b.id, src, s.gen[src])
-        const todo = b.pages.filter((src) => faceFor(src) && !s.gen[src])
-        b.jobs = todo.length ? await submitSwap(s.photo!, todo).catch(() => []) : []
-        if (todo.length && !b.jobs.length) b.fails = 1
-        if (s.gen[b.pages[0]]) b.cover = s.gen[b.pages[0]]
+        if (real) {
+          // the book is drawn on the server; the PDF goes to the Telegram chat when it is ready
+          const st = coverStyle(product, g)
+          const title = t(`cover.${product}`, { gen: forms.gen })
+          const fd = new FormData()
+          fd.append('kind', 'book'); fd.append('product', product); fd.append('gender', g)
+          fd.append('pages', pages.map((x) => x.split('/').pop()).join(','))
+          fd.append('title', title); fd.append('nom', forms.nom); fd.append('lang', s.lang)
+          if (s.previewOrder) fd.append('from', s.previewOrder)
+          else fd.append('photo', dataUrlToBlob(s.photo!), 'photo.jpg')
+          if (st !== 'damu') {
+            const tl = await titleLayer(st, title, st === 'gold' ? `Жаңа жылыңмен, ${forms.nom}!` : undefined)
+            fd.append('title_rgb', tl.rgb, 'title.jpg'); fd.append('title_mask', tl.mask, 'title.bin')
+            fd.append('title_w', String(tl.w)); fd.append('title_h', String(tl.h))
+          }
+          try {
+            const o = await createOrder(fd)
+            b.serverId = o.id; b.done = o.done; b.total = o.total
+          } catch (e) {
+            showToast(t(`wt.err.${typeof e === 'string' ? e : 'failed'}`))
+            throw e
+          }
+          for (const src of pages) if (s.gen[src]) await savePage(b.id, src, s.gen[src])
+        }
+        list.push(b)
       }
       setS((o) => ({ ...o, books: [...list, ...o.books], screen: 'thanks', history: [] }))
     }} />
@@ -483,8 +516,8 @@ export default function App() {
   if (s.screen === 'books') {
     body = <Books t={t} s={s} setS={setS} showToast={showToast} />
     main = <MainBtn label={t('b.another')} onClick={() => setS((o) => ({
-      ...o, screen: 'product', history: ['books'], product: null, gender: null, age: null, name: '', formsOverride: null,
-      photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null, bundle: false, gen: {},
+      ...o, screen: 'hero', history: ['books'], product: null, gender: null, age: null, name: '', formsOverride: null,
+      photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null, bundle: false, gen: {}, previewOrder: null,
     }))} />
   }
 
@@ -500,13 +533,13 @@ export default function App() {
             <h2>{t(`p.${sheet}`)}</h2>
             <div className="meta">{t(`sh.meta.${sheet}`)}</div>
             <div className="carousel">
-              {SHEET_PAGES[sheet].map((src) => <img key={src} src={src} alt="" />)}
+              {SHEET_PAGES[sheet][s.gender || 'girl'].map((src) => <img key={src} src={src} alt="" />)}
             </div>
             <div className="swipe">{t('sh.swipe')}</div>
             <p>{t(`sh.${sheet}`)}</p>
             <button className="main-btn" onClick={() => {
               haptic.tap(); const p = sheet; setSheet(null)
-              setS((o) => ({ ...o, product: p, gender: o.product === p ? o.gender : null, age: o.product === p ? o.age : null, screen: 'hero', history: [...o.history, o.screen] }))
+              setS((o) => ({ ...o, product: p, age: o.product === p ? o.age : null, previewOrder: o.product === p ? o.previewOrder : null, gen: o.product === p ? o.gen : {}, screen: p === 'damu' ? 'age' : 'name', history: [...o.history, o.screen] }))
             }}>{t('sh.cta')}</button>
           </div>
         )}
@@ -520,7 +553,7 @@ export default function App() {
         <div className="sheet-body proto">
           <h2>Прототип · экраны</h2>
           <div className="proto-grid">
-            {(['welcome', 'product', 'hero', 'name', 'photo', 'waiting', 'preview', 'format', 'delivery', 'payment', 'thanks', 'books'] as Screen[]).map((sc, i) => (
+            {(['welcome', 'hero', 'product', 'age', 'name', 'photo', 'waiting', 'preview', 'format', 'delivery', 'payment', 'thanks', 'books'] as Screen[]).map((sc, i) => (
               <button key={sc} onClick={() => {
                 setProtoMenu(false)
                 setS((o) => ({
@@ -543,7 +576,9 @@ export default function App() {
 
 type T = (k: string, v?: Record<string, string | number>) => string
 
-function Welcome({ t, lang, hasBooks, onBooks }: { t: T; lang: Lang; hasBooks: boolean; onBooks: () => void }) {
+function Welcome({ t, lang, books, onBooks }: { t: T; lang: Lang; books: Book[]; onBooks: () => void }) {
+  const hasBooks = books.length > 0
+  const drawing = books.filter((b) => b.serverId && !b.ready && !b.failed).length
   const [sub, setSub] = useState(0)
   const v = useRef<HTMLVideoElement>(null)
   const [pref, setPref] = useState(music.loadPref)
@@ -585,6 +620,14 @@ function Welcome({ t, lang, hasBooks, onBooks }: { t: T; lang: Lang; hasBooks: b
   const on = playing && !pref.muted
   return (
     <div className="welcome">
+      {hasBooks && (
+        <button className="mybooks fade-up" onClick={() => { haptic.tap(); onBooks() }}>
+          <img src={books[0].cover} alt="" />
+          <span><b>{t('myBooks')}</b><small>{drawing ? t('w.drawing', { n: drawing }) : t('w.books', { n: books.length })}</small></span>
+          {drawing > 0 && <i className="dot-live" />}
+          <svg viewBox="0 0 24 24" className="chev"><path d="M9 5l7 7-7 7" /></svg>
+        </button>
+      )}
       <div className="video-card fade-up">
         <video ref={v} src={MEDIA.welcomeVideo} poster={MEDIA.welcomePoster} autoPlay muted loop playsInline
           onTimeUpdate={(e) => setSub(e.currentTarget.currentTime < 3.3 ? 0 : 1)} />
@@ -611,7 +654,6 @@ function Welcome({ t, lang, hasBooks, onBooks }: { t: T; lang: Lang; hasBooks: b
       <div className="note fade-up" style={{ animationDelay: '.16s' }}>
         <svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><path d="M9 12l2 2 4-4" /></svg>{t('w.note')}
       </div>
-      {hasBooks && <button className="link fade-up" onClick={onBooks}>{t('myBooks')} →</button>}
     </div>
   )
 }
@@ -780,31 +822,61 @@ function BookDraw() {
   )
 }
 
-function Waiting({ t, s, forms, onDone, onFail, onNewPhoto }: {
-  t: T; s: State; forms: NameForms; onDone: (gen?: Record<string, string>) => void; onFail: () => void; onNewPhoto: () => void
+const previewKey = (s: State) => `${s.product}|${s.gender}|${s.photo?.length || 0}|${(s.photo || '').slice(-40)}`
+
+function Waiting({ t, s, forms, onOrder, onDone, onFail, onNewPhoto }: {
+  t: T; s: State; forms: NameForms; onOrder: (id: string, key: string) => void; onDone: (gen?: Record<string, string>) => void; onFail: () => void; onNewPhoto: () => void
 }) {
   const [p, setP] = useState(0)
   const [err, setErr] = useState<SwapError | null>(null)
   const [run, setRun] = useState(0)
   useEffect(() => {
-    const srcs = previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34').filter((x) => !x.locked).map((x) => x.src)
+    const prev = previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34')
+    const srcs = prev.filter((x) => !x.locked).map((x) => x.src)
     const real = !!s.photo && canSwap(srcs)
-    const start = Date.now(), D = real ? 70000 : 9000
+    const D = real ? 80000 : 9000
     let real_k = 0, stopped = false
     setErr(null); setP(0)
+    const fail = (e: unknown) => { if (stopped) return; stopped = true; clearInterval(id); setErr(typeof e === 'string' && e !== 'gone' ? e as SwapError : 'failed'); onFail() }
+    let start = Date.now()
     const id = setInterval(() => {
       const time_k = Math.min(1, (Date.now() - start) / D)
       const k = real ? Math.min(0.95, Math.max(real_k, 1 - Math.pow(1 - time_k, 2)) * 0.95) : time_k
       setP(k)
       if (!real && k >= 1) { clearInterval(id); setTimeout(() => onDone(), 300) }
     }, 120)
-    const ac = new AbortController()
     if (real) {
-      swapFaces(s.photo!, srcs, (k) => { real_k = k }, ac.signal)
-        .then((gen) => { if (stopped) return; clearInterval(id); setP(1); setTimeout(() => onDone(gen), 400) })
-        .catch((e) => { if (stopped) return; clearInterval(id); setErr(typeof e === 'string' ? e as SwapError : 'failed'); onFail() })
+      (async () => {
+        // the drawing happens on the server: reopening the app picks up the same order
+        const key = previewKey(s)
+        let oid = s.previewOrder && s.previewFor === key && run === 0 ? s.previewOrder : null
+        if (!oid) {
+          const fd = new FormData()
+          fd.append('kind', 'preview'); fd.append('product', s.product || 'ertegi'); fd.append('gender', s.gender || 'girl')
+          fd.append('pages', srcs.map((x) => x.split('/').pop()).join(','))
+          fd.append('title', t(`cover.${s.product || 'ertegi'}`, { gen: forms.gen })); fd.append('nom', forms.nom); fd.append('lang', s.lang)
+          fd.append('photo', dataUrlToBlob(s.photo!), 'photo.jpg')
+          const o = await createOrder(fd)
+          oid = o.id; onOrder(o.id, key)
+        } else start = Date.now() - 20000
+        for (let i = 0; i < 200 && !stopped; i++) {
+          await new Promise((r) => setTimeout(r, i < 2 ? 4000 : 3000))
+          if (stopped) return
+          const o = await fetchOrder(oid)
+          if (!o) continue
+          real_k = o.total ? o.done / o.total : 0
+          if (o.status === 'failed') throw (o.err === 'nsfw' ? 'nsfw' : 'failed')
+          if (o.status === 'ready') {
+            const gen = await composeDone(o)
+            if (stopped) return
+            stopped = true; clearInterval(id); setP(1); setTimeout(() => onDone(gen), 400)
+            return
+          }
+        }
+        if (!stopped) throw 'failed'
+      })().catch(fail)
     }
-    return () => { stopped = true; clearInterval(id); ac.abort() }
+    return () => { stopped = true; clearInterval(id) }
   }, [run])
   if (err) {
     return (
@@ -836,13 +908,45 @@ function Waiting({ t, s, forms, onDone, onFail, onNewPhoto }: {
             <figure key={m.video}><video src={m.video} poster={m.poster} autoPlay muted loop playsInline /><figcaption>{t(m.cap)}</figcaption></figure>
           ))}
         </div>
-        <div className="reviews">
-          <div className="rv-h">{t('wt.c3')} <em className="chip">{t('wt.sample')}</em></div>
-          <blockquote>{t('wt.rev1')}</blockquote>
-          <blockquote>{t('wt.rev2')}</blockquote>
-        </div>
+        <WaReviews t={t} />
       </div>
       <div className="wclose">{t('wt.close')}</div>
+    </div>
+  )
+}
+
+// Отзывы мам в виде переписки WhatsApp. ВНИМАНИЕ: пока это примеры (помечены «үлгі»).
+// Когда Разия пришлёт настоящие сообщения клиентов, заменить тексты в WA_REVIEWS и убрать пометку.
+const WA_REVIEWS: { num: string; time: string; msgs: string[]; reply?: string }[] = [
+  { num: '+7 701 ••• •• 14', time: '21:47', msgs: ['Сәлеметсіз бе! Кітап бүгін келді 😍', 'Ашып қарап «мама, бұл менмін ғой!» деп айқайлап жатыр 😂❤️'], reply: 'Қуанышыңызға ортақпын! 🌸' },
+  { num: '+7 747 ••• •• 03', time: '22:10', msgs: ['Разия, рахмет вам огромное 🙏', 'Сын каждый вечер просит читать «свою» сказку, уже наизусть знает'] },
+  { num: '+7 775 ••• •• 58', time: '14:32', msgs: ['Боямақты бір күнде бояп бітірді 😅', 'Екіншісін қашан аламыз?'], reply: 'Жаңа ертегілер жақында 🤗' },
+  { num: '+7 702 ••• •• 91', time: '19:05', msgs: ['Подарили племяннице на день рождения', 'Все гости были в восторге, как будто правда про неё нарисовали 😍'] },
+  { num: '+7 708 ••• •• 27', time: '11:18', msgs: ['Сапасы өте жақсы екен, қағазы қалың 👍', 'Әжесіне де біреуін тапсырыс береміз'] },
+]
+
+function WaReviews({ t }: { t: T }) {
+  return (
+    <div className="reviews">
+      <div className="rv-h">{t('wt.c3')} <em className="chip">{t('wt.sample')}</em></div>
+      <div className="wa-row">
+        {WA_REVIEWS.map((r, i) => (
+          <div key={i} className="wa">
+            <div className="wa-top">
+              <svg viewBox="0 0 24 24" className="wa-back"><path d="M15 5l-7 7 7 7" /></svg>
+              <i className="wa-ava"><svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="4" /><path d="M4 21c1-4.5 4.5-6.5 8-6.5s7 2 8 6.5" /></svg></i>
+              <div className="wa-who"><b>{r.num}</b><span>online</span></div>
+            </div>
+            <div className="wa-chat">
+              <div className="wa-day">{t('wa.today')}</div>
+              {r.msgs.map((m, j) => (
+                <div key={j} className={`wa-in ${j === 0 ? 'tail' : ''}`}>{m}<span className="wa-time">{r.time}</span></div>
+              ))}
+              {r.reply && <div className="wa-out tail">{r.reply}<span className="wa-time">{r.time}<svg viewBox="0 0 18 11"><path d="M1 6l3 3 6-7M7 9l1 1 6-8" /></svg></span></div>}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -936,7 +1040,7 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
       )}
       <div className="books">
         {s.books.map((b) => {
-          const st = b.status === 'drawing' ? 'st.drawing' : b.status === 'pdf' ? 'st.pdf' : `st.${b.status}`
+          const st = b.serverId && !b.ready ? (b.failed ? 'st.failed' : 'st.drawing') : b.status === 'drawing' ? 'st.drawing' : b.status === 'pdf' ? 'st.pdf' : `st.${b.status}`
           return (
             <div key={b.id} className="book fade-up">
               <img src={b.cover} alt="" />
@@ -949,16 +1053,17 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
                     {statusOrder.map((x) => <i key={x} className={statusOrder.indexOf(x) <= statusOrder.indexOf(b.status) ? 'on' : ''} title={t(`st.${x}`)} />)}
                   </div>
                 )}
+                {b.serverId && !b.ready && !b.failed && (
+                  <div className="bk-progress">
+                    <div className="bar"><i style={{ width: `${Math.max(8, ((b.done || 0) / (b.total || 1)) * 100)}%` }} /></div>
+                    <div className="small">{t('b.pages', { n: b.done || 0, total: b.total || b.pages?.length || 0 })} · {t('b.wait')}</div>
+                  </div>
+                )}
+                {b.failed && <div className="small err">{t('b.failed')}</div>}
                 <div className="bk-act">
-                  {b.pages && <div className="small">{t('b.pages', { n: b.pages.length - (b.jobs?.length || 0), total: b.pages.length })}</div>}
-                  {b.pages && <button onClick={() => setView(b)}>{t('b.view')}</button>}
+                  {b.pages && (b.ready || !b.serverId) && <button onClick={() => setView(b)}>{t('b.view')}</button>}
                   {b.pages && b.ready && <PdfBtn t={t} b={b} showToast={showToast} />}
                   {!b.pages && b.status === 'pdf' && <button onClick={() => showToast('PDF → Telegram')}>{t('b.download')}</button>}
-                  {b.format === 'print' && b.status !== 'delivered' && (
-                    <button className="ghost" title="демо: следующий статус" onClick={() => setS((o) => ({
-                      ...o, books: o.books.map((x) => x.id === b.id ? { ...x, status: statusOrder[Math.min(3, statusOrder.indexOf(x.status) + 1)] } : x),
-                    }))}>демо: статус →</button>
-                  )}
                   <button className="ghost danger" onClick={() => setDel(b.id)}>{t('b.delete')}</button>
                 </div>
               </div>
@@ -989,7 +1094,19 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
 
 async function finalPages(t: T, b: Book) {
   const out: string[] = []
-  for (const src of b.pages || []) out.push((await getPage(b.id, src).catch(() => undefined)) || src)
+  // pages drawn on the server: fetch the ones not cached on this phone yet
+  if (b.serverId) {
+    const cached: Record<string, string> = {}
+    for (const src of b.pages || []) { const d = await getPage(b.id, src).catch(() => undefined); if (d) cached[src] = d }
+    const o = await fetchOrder(b.serverId).catch(() => null)
+    if (o) {
+      const fresh = await composeDone(o, cached).catch(() => ({} as Record<string, string>))
+      for (const [src, d] of Object.entries(fresh)) { cached[src] = d; await savePage(b.id, src, d).catch(() => {}) }
+    }
+    for (const src of b.pages || []) out.push(cached[src] || src)
+  } else {
+    for (const src of b.pages || []) out.push((await getPage(b.id, src).catch(() => undefined)) || src)
+  }
   const st = coverStyle(b.product, b.gender)
   if (st !== 'damu' && out.length)
     out[0] = await burnCover(out[0], st, t(`cover.${b.product}`, { gen: b.forms.gen }), st === 'gold' ? `Жаңа жылыңмен, ${b.forms.nom}!` : undefined)
@@ -998,7 +1115,7 @@ async function finalPages(t: T, b: Book) {
 
 function BookView({ t, b, onClose }: { t: T; b: Book; onClose: () => void }) {
   const [pages, setPages] = useState<string[]>([])
-  useEffect(() => { finalPages(t, b).then(setPages) }, [b.id, b.jobs?.length])
+  useEffect(() => { finalPages(t, b).then(setPages) }, [b.id, b.done])
   return (
     <div className="bookview">
       <button className="bv-close" onClick={onClose} aria-label="close">✕</button>
@@ -1011,15 +1128,21 @@ function PdfBtn({ t, b, showToast }: { t: T; b: Book; showToast: (m: string) => 
   const [busy, setBusy] = useState(false)
   return (
     <button disabled={busy} onClick={async () => {
-      setBusy(true); showToast(t('b.pdfMaking'))
+      setBusy(true)
+      // the server already sent the PDF to the chat: send it again from there
+      if (b.serverId && b.pdf && tg()) {
+        const ok = await resendPdf(b.serverId).catch(() => false)
+        showToast(t(ok ? 'b.pdfSent' : 'b.pdfFail')); setBusy(false); return
+      }
+      showToast(t('b.pdfMaking'))
       try {
         const pdf = await makePdf(await finalPages(t, b))
         const name = `Rosi_${b.forms.nom || 'kitap'}.pdf`
-        const sent = tg() ? await sendPdf(pdf, name).catch(() => false) : false
+        const sent = tg() ? await sendPdfToChat(pdf, name).catch(() => false) : false
         if (sent) showToast(t('b.pdfSent'))
         else { const a = document.createElement('a'); a.href = URL.createObjectURL(pdf); a.download = name; a.click() }
       } catch { showToast(t('b.pdfFail')) }
       setBusy(false)
-    }}>{busy ? '…' : t('b.pdf')}</button>
+    }}>{busy ? '…' : t(b.serverId && b.pdf && tg() ? 'b.pdfAgain' : 'b.pdf')}</button>
   )
 }

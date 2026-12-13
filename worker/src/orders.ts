@@ -15,7 +15,7 @@ export type PageState = { src: string; face?: string; job?: string; url?: string
 export type OrderData = {
   product: string; gender: string; title: string; nom: string; lang: string
   photo: string; pages: PageState[]; from?: string
-  title_layer?: boolean; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; err?: string
+  title_layer?: { w: number; h: number }; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; err?: string
 }
 export type Order = { id: string; uid: string; chat: number | null; kind: Kind; status: Status; data: OrderData; created: number; updated: number }
 
@@ -166,7 +166,8 @@ async function deliver(env: Env, o: Order): Promise<number> {
     }
     if (i === 0 && o.data.title_layer) {
       const rgb = await getAsset(env, o.id, 'title_rgb'), mask = await getAsset(env, o.id, 'title_mask')
-      if (rgb && mask) { const t = jpeg(rgb); t.smask = jpeg(mask); pl.push({ img: t, x: 0, y: 0, w: W, h: H }) }
+      const tl = o.data.title_layer
+      if (rgb && mask) { const t = jpeg(rgb); t.smask = { w: tl.w, h: tl.h, filter: 'FlateDecode', colors: 1, parts: [mask] }; pl.push({ img: t, x: 0, y: 0, w: W, h: H }) }
     }
     return pl
   }))

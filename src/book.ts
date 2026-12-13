@@ -22,14 +22,7 @@ const BOX: Record<CoverStyle, { top: number; h: number; side: number; size: numb
   purple: { top: 0.035, h: 0.125, side: 0.07, size: 0.092 },
 }
 
-/** Burns the book title (and the gold ribbon line on the girl fairy tale) into the cover. */
-export async function burnCover(src: string, style: CoverStyle, title: string, ribbon?: string) {
-  await document.fonts?.load('italic 800 40px Nunito').catch(() => {})
-  const img = await loadImg(src)
-  const W = img.naturalWidth, H = img.naturalHeight
-  const c = document.createElement('canvas'); c.width = W; c.height = H
-  const ctx = c.getContext('2d')!
-  ctx.drawImage(img, 0, 0)
+function drawTitle(ctx: CanvasRenderingContext2D, W: number, H: number, style: CoverStyle, title: string, ribbon?: string) {
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
   const bx = BOX[style]
   const font = (px: number) => `${style === 'gold' ? 'italic ' : ''}800 ${px}px Nunito, sans-serif`
@@ -60,7 +53,6 @@ export async function burnCover(src: string, style: CoverStyle, title: string, r
       ctx.fillStyle = g; ctx.fillText(l, W / 2, y)
     }
   })
-
   if (ribbon) {
     let rs = W * 0.052
     ctx.font = `italic 800 ${rs}px Nunito, sans-serif`
@@ -69,7 +61,43 @@ export async function burnCover(src: string, style: CoverStyle, title: string, r
     ctx.fillStyle = '#5A1208'; ctx.fillText(ribbon, W / 2, ry + rs * 0.06)
     ctx.fillStyle = '#FBD978'; ctx.fillText(ribbon, W / 2, ry)
   }
+}
+
+/** Burns the book title (and the gold ribbon line on the girl fairy tale) into the cover. */
+export async function burnCover(src: string, style: CoverStyle, title: string, ribbon?: string) {
+  await document.fonts?.load('italic 800 40px Nunito').catch(() => {})
+  const img = await loadImg(src)
+  const W = img.naturalWidth, H = img.naturalHeight
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const ctx = c.getContext('2d')!
+  ctx.drawImage(img, 0, 0)
+  drawTitle(ctx, W, H, style, title, ribbon)
   return c.toDataURL('image/jpeg', 0.9)
+}
+
+/** The cover title as two JPEGs (colour + grayscale alpha), so the server can lay it over the cover in the PDF. */
+export async function titleLayer(style: CoverStyle, title: string, ribbon?: string) {
+  await document.fonts?.load('italic 800 40px Nunito').catch(() => {})
+  await document.fonts?.load('800 40px Nunito').catch(() => {})
+  const W = 1440, H = 2036
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const ctx = c.getContext('2d')!
+  drawTitle(ctx, W, H, style, title, ribbon)
+  const d = ctx.getImageData(0, 0, W, H)
+  const rgb = new ImageData(W, H)
+  const gray = new Uint8Array(W * H)
+  for (let i = 0, j = 0; i < d.data.length; i += 4, j++) {
+    const a = d.data[i + 3]
+    // colour where the title is; white elsewhere (hidden by the mask anyway)
+    rgb.data[i] = a ? d.data[i] : 255; rgb.data[i + 1] = a ? d.data[i + 1] : 255; rgb.data[i + 2] = a ? d.data[i + 2] : 255; rgb.data[i + 3] = 255
+    gray[j] = a
+  }
+  const k = document.createElement('canvas'); k.width = W; k.height = H
+  k.getContext('2d')!.putImageData(rgb, 0, 0)
+  const rgbJpeg = await new Promise<Blob>((res, rej) => k.toBlob((b) => b ? res(b) : rej(new Error('jpeg')), 'image/jpeg', 0.9))
+  // the alpha as raw 8-bit gray, zlib-compressed: a PDF reads it as is (FlateDecode)
+  const mask = await new Response(new Blob([gray]).stream().pipeThrough(new CompressionStream('deflate'))).blob()
+  return { rgb: rgbJpeg, mask, w: W, h: H }
 }
 
 /** A4 PDF, one picture per page, edge to edge. */

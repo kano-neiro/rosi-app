@@ -21,23 +21,30 @@ export const CITIES = ['Алматы', 'Астана', 'Шымкент', 'Қар
 export const PHOTO_DAYS = 30
 export const FREE_REDOS = 2
 
-export const PRODUCT_CARD: Record<Product, string> = {
-  ertegi: m('aiaru_1.jpg'),
-  boyamaq: m('bqg_1.jpg'),
-  damu: m('damu_cover.jpg'),
-}
-
-export const SHEET_PAGES: Record<Product, string[]> = {
-  ertegi: [m('aiaru_1.jpg'), m('sanzhar_cover.jpg'), m('aiaru_4.jpg'), m('szc_6.jpg'), m('aiaru_8.jpg'), m('szc_5.jpg')],
-  boyamaq: [m('bqg_1.jpg'), m('szl_5.jpg'), m('bqg_3.jpg'), m('szl_6.jpg'), m('bqg_10.jpg')],
-  damu: [m('damu_23.jpg'), m('damu_34.jpg'), m('damu_46.jpg')],
-}
-
-// Картинки на шаге «мальчик или девочка»: сразу показываем ту книгу, которую получит ребёнок
-export const GENDER_IMG: Record<'ertegi' | 'boyamaq', Record<Gender, string>> = {
+// Карточки и примеры страниц: сразу показываем книгу для выбранного пола
+export const PRODUCT_CARD: Record<Product, Record<Gender, string>> = {
   ertegi: { girl: m('aiaru_1.jpg'), boy: m('sanzhar_cover.jpg') },
   boyamaq: { girl: m('bqg_1.jpg'), boy: m('szl_1.jpg') },
+  damu: { girl: m('damu_cover.jpg'), boy: m('damu_cover.jpg') },
 }
+
+export const SHEET_PAGES: Record<Product, Record<Gender, string[]>> = {
+  ertegi: {
+    girl: [m('aiaru_1.jpg'), m('aiaru_3.jpg'), m('aiaru_4.jpg'), m('aiaru_8.jpg')],
+    boy: [m('sanzhar_cover.jpg'), m('szc_1.jpg'), m('szc_6.jpg'), m('szc_5.jpg')],
+  },
+  boyamaq: {
+    girl: [m('bqg_1.jpg'), m('bqg_2.jpg'), m('bqg_3.jpg'), m('bqg_10.jpg')],
+    boy: [m('szl_1.jpg'), m('szl_5.jpg'), m('szl_6.jpg'), m('szl_2.jpg')],
+  },
+  damu: {
+    girl: [m('damu_23.jpg'), m('damu_34.jpg'), m('damu_46.jpg')],
+    boy: [m('damu_23.jpg'), m('damu_34.jpg'), m('damu_46.jpg')],
+  },
+}
+
+// Шаг «мальчик или девочка» (самый первый): герои наших сказок
+export const GENDER_IMG: Record<Gender, string> = { girl: m('aiaru_1.jpg'), boy: m('sanzhar_cover.jpg') }
 
 export type PreviewPage = { src: string; locked: boolean; cover?: boolean }
 

@@ -47,7 +47,7 @@ export async function compose(pageSrc: string, result: Blob) {
   return c.toDataURL('image/jpeg', 0.88)
 }
 
-function dataUrlToBlob(d: string) {
+export function dataUrlToBlob(d: string) {
   const [h, b] = d.split(',')
   const type = h.match(/data:(.*?);/)?.[1] || 'image/jpeg'
   const bin = atob(b); const u = new Uint8Array(bin.length)

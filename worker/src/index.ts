@@ -92,7 +92,7 @@ async function createOrder(req: Request, env: Env, me: { uid: string; chat: numb
   if (kind === 'book' && rgb instanceof File && mask instanceof File && rgb.size < 1_500_000 && mask.size < 800_000) {
     await putAsset(env, o.id, 'title_rgb', await rgb.arrayBuffer())
     await putAsset(env, o.id, 'title_mask', await mask.arrayBuffer())
-    o.data.title_layer = true
+    o.data.title_layer = { w: Math.min(4000, Number(str(f, 'title_w')) || 1440), h: Math.min(6000, Number(str(f, 'title_h')) || 2036) }
   }
   await saveOrder(env, o)
   if (kind === 'book' && o.chat && env.BOT_TOKEN) {
