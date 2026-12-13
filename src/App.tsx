@@ -5,10 +5,11 @@ import type { Lang } from './i18n'
 import { declineName, validName } from './declension'
 import type { NameForms } from './declension'
 import {
-  CITIES, DELIVERY, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, SHEET_PAGES, WAIT_MEDIA, previewPages,
+  BUNDLE_PRICE, CITIES, DELIVERY, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, SHEET_PAGES, WAIT_MEDIA, minPrice, previewPages,
 } from './data'
 import type { Age, Format, Gender, Product } from './data'
 import { haptic, startParam, tg } from './tg'
+import * as music from './music'
 
 type Screen = 'welcome' | 'product' | 'hero' | 'name' | 'photo' | 'waiting' | 'preview' | 'format' | 'delivery' | 'payment' | 'thanks' | 'books'
 type PhotoErr = 'noface' | 'many' | 'small' | 'dark' | 'side'
@@ -21,7 +22,7 @@ type State = {
   product: Product | null; gender: Gender | null; age: Age | null
   name: string; formsOverride: Partial<NameForms> | null
   photo: string | null; extras: string[]; consent: boolean
-  redos: number; format: Format | null
+  redos: number; format: Format | null; bundle: boolean
   delivery: { name: string; phone: string; city: string; addr: string; note: string }
   books: Book[]; source: string
 }
@@ -29,7 +30,7 @@ type State = {
 const KEY = 'rosi-proto-v1'
 const initial: State = {
   lang: 'kk', screen: 'welcome', history: [], product: null, gender: null, age: null, name: '', formsOverride: null,
-  photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null,
+  photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null, bundle: false,
   delivery: { name: '', phone: '', city: '', addr: '', note: '' }, books: [], source: 'direct',
 }
 
@@ -41,6 +42,11 @@ function load(): State {
   return initial
 }
 
+const orderTotal = (s: State) => {
+  const prod = s.product || 'ertegi'
+  if (s.format !== 'print') return PRICES[prod].pdf || 0
+  return (s.bundle ? BUNDLE_PRICE : PRICES[prod].print || 0) + DELIVERY.price
+}
 const fmt = (n: number) => n.toLocaleString('ru-RU').replace(/,/g, ' ')
 
 /* ---------------- small UI pieces ---------------- */
@@ -224,7 +230,7 @@ export default function App() {
               <div className="pc-text">
                 <b>{t(`p.${p}`)}</b>
                 <span>{t(`p.${p}.line`)}</span>
-                <em className="chip">{t('p.from', { price: fmt(PRICES[p].pdf) })}</em>
+                <em className="chip">{t('p.from', { price: fmt(minPrice(p)) })}</em>
               </div>
               <svg viewBox="0 0 24 24" className="chev"><path d="M9 5l7 7-7 7" /></svg>
             </button>
@@ -296,32 +302,35 @@ export default function App() {
     body = <Preview t={t} s={s} forms={forms}
       onRedo={() => { if (s.redos > 0) { up({ redos: s.redos - 1 }); go('waiting') } }}
       onNewPhoto={() => go('photo')} />
-    main = <MainBtn label={t('pv.cta')} onClick={() => go('format')} />
+    main = <MainBtn label={t('pv.cta')} onClick={() => { if (isDamu) { up({ format: 'pdf', bundle: false }); go('payment') } else go('format') }} />
   }
 
   /* ---------- 8. Format ---------- */
   if (s.screen === 'format') {
-    const pr = PRICES[s.product || 'ertegi']
+    const prod = s.product || 'ertegi'
+    const pr = PRICES[prod]
+    const pick = (bundle: boolean) => { haptic.select(); up({ format: 'print', bundle }) }
     body = (
       <>
         <Razia text={t('f.razia')} />
         <h1 className="fade-up">{t('f.title')}</h1>
         <div className="formats">
-          <button className={`fcard fade-up ${s.format === 'pdf' ? 'sel' : ''}`} onClick={() => { haptic.select(); up({ format: 'pdf' }) }}>
-            <div className="f-ic"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5" /><path d="M10 14h6M10 17h4" /></svg></div>
-            <div className="f-body"><b>{t('f.pdf')}</b><span>{t('f.pdf.line')}</span><div className="price">{fmt(pr.pdf)} ₸</div></div>
+          <button className={`fcard fade-up ${s.format === 'print' && !s.bundle ? 'sel' : ''}`} onClick={() => pick(false)}>
+            <img className="f-img" src={PRODUCT_CARD[prod]} alt="" />
+            <div className="f-body"><b>{t(`cover.${prod}`, { gen: forms.gen })}</b><span>{t('f.print.line')}</span>
+              <div className="price">{fmt(pr.print || 0)} ₸</div></div>
             <span className="radio" />
           </button>
-          <button className={`fcard fade-up ${s.format === 'print' ? 'sel' : ''}`} style={{ animationDelay: '.06s' }} onClick={() => { haptic.select(); up({ format: 'print' }) }}>
+          <button className={`fcard fade-up ${s.bundle ? 'sel' : ''}`} style={{ animationDelay: '.06s' }} onClick={() => pick(true)}>
             <img className="f-img" src={MEDIA.gift} alt="" />
-            <div className="f-body"><b>{t('f.print')}</b><span>{t('f.print.line')}</span>
-              <div className="price">{fmt(pr.print)} ₸ <s>{fmt(pr.printOld)} ₸</s> <em className="chip promo">{t('promo')}</em></div></div>
+            <div className="f-body"><b>{t('f.bundle')}</b><span>{t('f.bundle.line')}</span>
+              <div className="price">{fmt(BUNDLE_PRICE)} ₸ <em className="chip promo">{t('promo')}</em></div></div>
             <span className="radio" />
           </button>
         </div>
       </>
     )
-    main = <MainBtn label={s.format === 'print' ? t('cont') : t('f.toPay')} disabled={!s.format} onClick={() => go(s.format === 'print' ? 'delivery' : 'payment')} />
+    main = <MainBtn label={t('cont')} disabled={!s.format} onClick={() => go('delivery')} />
   }
 
   /* ---------- 9. Delivery ---------- */
@@ -364,16 +373,17 @@ export default function App() {
   /* ---------- 10. Payment ---------- */
   if (s.screen === 'payment') {
     body = <Payment t={t} s={s} forms={forms} />
-    const pr = PRICES[s.product || 'ertegi']
-    const total = s.format === 'print' ? pr.print + DELIVERY.price : pr.pdf
+    const total = orderTotal(s)
     main = <PayBtn label={t('pay.cta', { total: fmt(total) })} onPaid={() => {
       haptic.ok()
-      const book: Book = {
-        id: Math.random().toString(36).slice(2, 8), product: s.product || 'ertegi', gender: s.gender || 'girl', age: s.age || '34', forms,
+      const mk = (product: Product): Book => ({
+        id: Math.random().toString(36).slice(2, 8), product, gender: s.gender || 'girl', age: s.age || '34', forms,
         format: s.format || 'pdf', status: s.format === 'print' ? 'accepted' : 'drawing',
-        cover: previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34')[0].src, created: Date.now(),
-      }
-      setS((o) => ({ ...o, books: [book, ...o.books], screen: 'thanks', history: [] }))
+        cover: previewPages(product, s.gender || 'girl', s.age || '34')[0].src, created: Date.now(),
+      })
+      const main = s.product || 'ertegi'
+      const list = s.bundle ? [mk(main), mk(main === 'ertegi' ? 'boyamaq' : 'ertegi')] : [mk(main)]
+      setS((o) => ({ ...o, books: [...list, ...o.books], screen: 'thanks', history: [] }))
     }} />
   }
 
@@ -399,7 +409,7 @@ export default function App() {
     body = <Books t={t} s={s} setS={setS} showToast={showToast} />
     main = <MainBtn label={t('b.another')} onClick={() => setS((o) => ({
       ...o, screen: 'product', history: ['books'], product: null, gender: null, age: null, name: '', formsOverride: null,
-      photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null,
+      photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null, bundle: false,
     }))} />
   }
 
@@ -441,7 +451,7 @@ export default function App() {
                 setS((o) => ({
                   ...o, screen: sc, history: sc === 'welcome' ? [] : ['welcome'],
                   product: o.product || 'ertegi', gender: o.gender || 'girl', age: o.age || '34', name: o.name || 'Айдай',
-                  format: o.format || (sc === 'delivery' ? 'print' : 'pdf'),
+                  format: (o.product || 'ertegi') === 'damu' ? 'pdf' : 'print',
                 }))
               }}>{i + 1}. {sc}</button>
             ))}
@@ -461,12 +471,56 @@ type T = (k: string, v?: Record<string, string | number>) => string
 function Welcome({ t, lang, hasBooks, onBooks }: { t: T; lang: Lang; hasBooks: boolean; onBooks: () => void }) {
   const [sub, setSub] = useState(0)
   const v = useRef<HTMLVideoElement>(null)
-  useEffect(() => { v.current?.play().catch(() => {}) }, [])
+  const [pref, setPref] = useState(music.loadPref)
+  const [playing, setPlaying] = useState(false)
+  const prefRef = useRef(pref)
+  prefRef.current = pref
+  const [showVol, setShowVol] = useState(false)
+
+  const tryStart = async () => {
+    if (prefRef.current.muted) return
+    const ok = await music.start(prefRef.current.vol)
+    setPlaying(ok)
+  }
+  useEffect(() => {
+    v.current?.play().catch(() => {})
+    music.preload()
+    tryStart()
+    // браузеры и Telegram включают звук только после касания: ловим первое касание на экране
+    const first = () => { tryStart() }
+    window.addEventListener('pointerdown', first, { once: true })
+    return () => { window.removeEventListener('pointerdown', first); music.stop() }
+  }, [])
+
+  const change = (p: Partial<typeof pref>) => {
+    const n = { ...pref, ...p }
+    setPref(n); music.savePref(n); prefRef.current = n
+    if (n.muted) { music.fade(0, 0.25); setPlaying(false) }
+    else if (music.isRunning()) { music.fade(n.vol, 0.15); setPlaying(true) }
+    else tryStart()
+  }
+  const on = playing && !pref.muted
   return (
     <div className="welcome">
       <div className="video-card fade-up">
         <video ref={v} src={MEDIA.welcomeVideo} poster={MEDIA.welcomePoster} autoPlay muted loop playsInline
           onTimeUpdate={(e) => setSub(e.currentTarget.currentTime < 3.3 ? 0 : 1)} />
+        <div className="snd">
+          {!pref.muted && !playing && <span className="snd-hint">{t('snd.tap')}</span>}
+          {showVol && !pref.muted && (
+            <input type="range" min="0.05" max="1" step="0.05" value={pref.vol} aria-label="volume"
+              onChange={(e) => change({ vol: Number(e.target.value) })} />
+          )}
+          <button className={`snd-btn ${on ? 'on' : ''}`} aria-label={on ? t('snd.on') : t('snd.off')}
+            onClick={() => { haptic.tap(); if (pref.muted) { change({ muted: false }) } else if (!playing) { tryStart() } else { setShowVol((x) => !x) } }}
+            onDoubleClick={() => change({ muted: true })}>
+            <svg viewBox="0 0 24 24">
+              <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" />
+              {on ? <><path d="M15.5 9a4 4 0 0 1 0 6" /><path d="M18 6.5a7.5 7.5 0 0 1 0 11" /></> : <path d="M16 9.5l5 5M21 9.5l-5 5" />}
+            </svg>
+          </button>
+          {on && <button className="snd-off" onClick={() => { haptic.tap(); change({ muted: true }); setShowVol(false) }}>{t('snd.off')}</button>}
+        </div>
         <div className="subs" key={sub + lang}>{t(sub === 0 ? 'w.sub1' : 'w.sub2')}</div>
       </div>
       <h1 className="fade-up" style={{ animationDelay: '.08s' }}>{t('w.title')}</h1>
@@ -728,18 +782,17 @@ function Preview({ t, s, forms, onRedo, onNewPhoto }: { t: T; s: State; forms: N
 
 function Payment({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
   const product = s.product || 'ertegi'
-  const pr = PRICES[product]
   const isPrint = s.format === 'print'
-  const price = isPrint ? pr.print : pr.pdf
-  const total = isPrint ? price + DELIVERY.price : price
+  const price = s.bundle ? BUNDLE_PRICE : (isPrint ? PRICES[product].print : PRICES[product].pdf) || 0
+  const total = orderTotal(s)
   return (
     <>
       <h1 className="fade-up">{t('pay.title')}</h1>
       <div className="summary fade-up">
         <img src={previewPages(product, s.gender || 'girl', s.age || '34')[0].src} alt="" />
         <div>
-          <b>{t(`cover.${product}`, { gen: forms.gen })}</b>
-          <span>{isPrint ? t('f.print') : t('f.pdf')}</span>
+          <b>{s.bundle ? t('f.bundle') : t(`cover.${product}`, { gen: forms.gen })}</b>
+          <span>{s.bundle ? t('promo') : isPrint ? t('f.print') : t('f.pdf')}</span>
         </div>
         <div className="sum-price">{fmt(price)} ₸</div>
       </div>
