@@ -50,8 +50,17 @@ const initial: State = {
 function load(): State {
   try {
     const s = localStorage.getItem(KEY)
-    // Каждый запуск начинается с приветствия Разии, как у нового клиента. Сохраняем только язык и готовые книги.
-    if (s) { const o = JSON.parse(s) as Partial<State>; return { ...initial, lang: o.lang || initial.lang, books: o.books || [] } }
+    if (s) {
+      const o = JSON.parse(s) as Partial<State> & { ts?: number }
+      // Начатый заказ (выбран продукт и дальше) продолжаем с того же шага, если прошло меньше 3 дней.
+      // Во всех остальных случаях начинаем с приветствия Разии. Язык и готовые книги храним всегда.
+      const MID: Screen[] = ['hero', 'name', 'photo', 'waiting', 'preview', 'format', 'delivery', 'payment']
+      if (o.screen && MID.includes(o.screen) && o.product && Date.now() - (o.ts || 0) < 3 * 86400_000) {
+        const screen: Screen = o.screen === 'waiting' ? (o.gen && Object.keys(o.gen).length ? 'preview' : 'photo') : o.screen
+        return { ...initial, ...o, screen }
+      }
+      return { ...initial, lang: o.lang || initial.lang, books: o.books || [] }
+    }
   } catch { /* ignore */ }
   return initial
 }
@@ -164,7 +173,7 @@ export default function App() {
   const t = (k: string, v?: Record<string, string | number>) => tr(s.lang, k, v)
   const up = (p: Partial<State>) => setS((o) => ({ ...o, ...p }))
 
-  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(s)) } catch { /* quota */ } }, [s])
+  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify({ ...s, ts: Date.now() })) } catch { /* quota */ } }, [s])
   useEffect(() => { window.scrollTo({ top: 0 }) }, [s.screen])
 
   const forms: NameForms = useMemo(() => ({ ...declineName(s.name), ...(s.formsOverride || {}) }), [s.name, s.formsOverride])
@@ -543,8 +552,9 @@ function Welcome({ t, lang, hasBooks, onBooks }: { t: T; lang: Lang; hasBooks: b
   prefRef.current = pref
   const [showVol, setShowVol] = useState(false)
 
-  const tryStart = async () => {
+  const tryStart = async (gesture = false) => {
     if (prefRef.current.muted) return
+    if (gesture) music.unlock()
     const ok = await music.start(prefRef.current.vol)
     setPlaying(ok)
   }
@@ -556,6 +566,7 @@ function Welcome({ t, lang, hasBooks, onBooks }: { t: T; lang: Lang; hasBooks: b
     const evs = ['pointerdown', 'touchstart', 'touchend', 'click', 'keydown', 'scroll', 'wheel']
     const first = async () => {
       if (prefRef.current.muted) return
+      music.unlock()
       const ok = await music.start(prefRef.current.vol)
       setPlaying(ok)
       if (ok) evs.forEach((e) => window.removeEventListener(e, first))
@@ -584,7 +595,7 @@ function Welcome({ t, lang, hasBooks, onBooks }: { t: T; lang: Lang; hasBooks: b
               onChange={(e) => change({ vol: Number(e.target.value) })} />
           )}
           <button className={`snd-btn ${on ? 'on' : ''}`} aria-label={on ? t('snd.on') : t('snd.off')}
-            onClick={() => { haptic.tap(); if (pref.muted) { change({ muted: false }) } else if (!playing) { tryStart() } else { setShowVol((x) => !x) } }}
+            onClick={() => { haptic.tap(); music.unlock(); if (pref.muted) { change({ muted: false }) } else if (!playing) { tryStart(true) } else { setShowVol((x) => !x) } }}
             onDoubleClick={() => change({ muted: true })}>
             <svg viewBox="0 0 24 24">
               <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" />
