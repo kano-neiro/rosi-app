@@ -75,7 +75,7 @@ const BOOKS: Record<'ertegi' | 'boyamaq', Record<Gender, { cover: string; pages:
     boy: { cover: 'sanzhar_cover_clean.jpg', pages: range('szc_', 1, 8) },
   },
   boyamaq: {
-    girl: { cover: 'bqg_1_clean.jpg', pages: range('bqg_', 2, 10) },
+    girl: { cover: 'bqg_1_clean.jpg', pages: range('bqg_', 2, 9) }, // bqg_10 (contents page) shows Aidai's face 8 times, so it is left out
     boy: { cover: 'sanzhar_cover_clean.jpg', pages: range('szl_', 1, 8) },
   },
 }
