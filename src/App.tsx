@@ -1000,7 +1000,8 @@ function PdfBtn({ t, b, showToast }: { t: T; b: Book; showToast: (m: string) => 
       try {
         const pdf = await makePdf(await finalPages(t, b))
         const name = `Rosi_${b.forms.nom || 'kitap'}.pdf`
-        if (tg()) { showToast(t((await sendPdf(pdf, name)) ? 'b.pdfSent' : 'b.pdfFail')) }
+        const sent = tg() ? await sendPdf(pdf, name).catch(() => false) : false
+        if (sent) showToast(t('b.pdfSent'))
         else { const a = document.createElement('a'); a.href = URL.createObjectURL(pdf); a.download = name; a.click() }
       } catch { showToast(t('b.pdfFail')) }
       setBusy(false)
