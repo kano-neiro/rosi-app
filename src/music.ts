@@ -1,10 +1,10 @@
 // Фоновая музыка первого экрана. Web Audio, чтобы громкость работала и на iPhone.
 const SRC = './m/rosi_lullaby.wav'
-const KEY = 'rosi-sound-v1'
+const KEY = 'rosi-sound-v2'
 
 type Pref = { muted: boolean; vol: number }
 export function loadPref(): Pref {
-  try { const p = JSON.parse(localStorage.getItem(KEY) || ''); return { muted: !!p.muted, vol: typeof p.vol === 'number' ? p.vol : 0.6 } } catch { return { muted: false, vol: 0.6 } }
+  try { const p = JSON.parse(localStorage.getItem(KEY) || ''); return { muted: !!p.muted, vol: typeof p.vol === 'number' ? p.vol : 0.22 } } catch { return { muted: false, vol: 0.22 } }
 }
 export function savePref(p: Pref) { try { localStorage.setItem(KEY, JSON.stringify(p)) } catch { /* ignore */ } }
 

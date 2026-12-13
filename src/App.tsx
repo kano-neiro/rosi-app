@@ -487,9 +487,15 @@ function Welcome({ t, lang, hasBooks, onBooks }: { t: T; lang: Lang; hasBooks: b
     music.preload()
     tryStart()
     // браузеры и Telegram включают звук только после касания: ловим первое касание на экране
-    const first = () => { tryStart() }
-    window.addEventListener('pointerdown', first, { once: true })
-    return () => { window.removeEventListener('pointerdown', first); music.stop() }
+    const evs = ['pointerdown', 'touchstart', 'touchend', 'click', 'keydown', 'scroll', 'wheel']
+    const first = async () => {
+      if (prefRef.current.muted) return
+      const ok = await music.start(prefRef.current.vol)
+      setPlaying(ok)
+      if (ok) evs.forEach((e) => window.removeEventListener(e, first))
+    }
+    evs.forEach((e) => window.addEventListener(e, first, { passive: true }))
+    return () => { evs.forEach((e) => window.removeEventListener(e, first)); music.stop() }
   }, [])
 
   const change = (p: Partial<typeof pref>) => {
