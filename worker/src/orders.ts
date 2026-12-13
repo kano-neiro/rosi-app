@@ -1,0 +1,202 @@
+// Orders live on the server, so a book keeps drawing after the app is closed.
+// A cron tick (every minute) and the app's own status checks both move an order forward.
+// When a book is ready the PDF goes straight to the user's Telegram chat.
+import type { Env } from './env'
+import { PAGES, status, submit } from './hf'
+import { FACES } from '../../src/faces'
+import { MASKS } from './masks'
+import { buildPdf, jpeg, png } from './pdf'
+import type { Placement, PdfImage } from './pdf'
+import { appButton, sendPdfDoc, tgCall } from './tgapi'
+
+export type Kind = 'preview' | 'book'
+export type Status = 'drawing' | 'sending' | 'ready' | 'failed'
+export type PageState = { src: string; face?: string; job?: string; url?: string; tries: number; state: 'none' | 'wait' | 'done' | 'fail'; err?: string }
+export type OrderData = {
+  product: string; gender: string; title: string; nom: string; lang: string
+  photo: string; pages: PageState[]; from?: string
+  title_layer?: boolean; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; err?: string
+}
+export type Order = { id: string; uid: string; chat: number | null; kind: Kind; status: Status; data: OrderData; created: number; updated: number }
+
+type Row = { id: string; uid: string; chat: number | null; kind: Kind; status: Status; data: string; created: number; updated: number }
+const fromRow = (r: Row): Order => ({ ...r, data: JSON.parse(r.data) as OrderData })
+
+export async function getOrder(env: Env, id: string) {
+  const r = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<Row>()
+  return r ? fromRow(r) : null
+}
+export async function listOrders(env: Env, uid: string) {
+  const r = await env.DB.prepare('SELECT * FROM orders WHERE uid = ? ORDER BY created DESC LIMIT 40').bind(uid).all<Row>()
+  return r.results.map(fromRow)
+}
+export async function saveOrder(env: Env, o: Order) {
+  o.updated = Date.now()
+  await env.DB.prepare('INSERT OR REPLACE INTO orders (id, uid, chat, kind, status, data, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(o.id, o.uid, o.chat, o.kind, o.status, JSON.stringify(o.data), o.created, o.updated).run()
+}
+export async function countToday(env: Env, uid: string, kind: Kind) {
+  const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM orders WHERE uid = ? AND kind = ? AND created > ?').bind(uid, kind, Date.now() - 86400_000).first<{ n: number }>()
+  return r?.n || 0
+}
+export async function putAsset(env: Env, id: string, name: string, bytes: ArrayBuffer) {
+  await env.DB.prepare('INSERT OR REPLACE INTO assets (order_id, name, bytes) VALUES (?, ?, ?)').bind(id, name, bytes).run()
+}
+async function getAsset(env: Env, id: string, name: string) {
+  const r = await env.DB.prepare('SELECT bytes FROM assets WHERE order_id = ? AND name = ?').bind(id, name).first<{ bytes: ArrayBuffer | number[] }>()
+  if (!r) return null
+  return r.bytes instanceof ArrayBuffer ? new Uint8Array(r.bytes) : new Uint8Array(r.bytes)
+}
+
+/** What the app sees. Finished pages are fetched through /img/:job. */
+export const publicOrder = (o: Order) => ({
+  id: o.id, kind: o.kind, status: o.status, created: o.created,
+  product: o.data.product, gender: o.data.gender, title: o.data.title, nom: o.data.nom,
+  pages: o.data.pages.map((p) => ({ src: p.src, job: p.state === 'done' ? p.job : undefined, state: p.state })),
+  done: o.data.pages.filter((p) => p.state !== 'wait').length, total: o.data.pages.length,
+  pdf: !!o.data.file_id, err: o.data.err,
+})
+
+const L = (o: Order, kk: string, ru: string) => (o.data.lang === 'ru' ? ru : kk)
+
+/** Starts the page jobs. Pages already drawn in `reuse` (the preview) are copied. */
+export async function startPages(env: Env, srcs: string[], photo: string, reuse?: PageState[]) {
+  const pages: PageState[] = srcs.map((src) => {
+    const face = FACES[src]?.id
+    const old = reuse?.find((p) => p.src === src && (p.state === 'done' || p.state === 'wait'))
+    if (old) return { ...old }
+    return { src, face: face && PAGES[face] ? face : undefined, tries: 0, state: face && PAGES[face] ? 'wait' : 'none' }
+  })
+  await Promise.all(pages.map(async (p) => {
+    if (p.state !== 'wait' || p.job) return
+    try { p.job = await submit(env, p.face!, photo); p.tries = 1 } catch (e) { p.err = String(e).slice(0, 120); p.tries = 1 }
+  }))
+  return pages
+}
+
+/** One step forward: check page jobs, retry failures, finish the order. Returns subrequests used. */
+export async function advance(env: Env, o: Order, budget = 40): Promise<number> {
+  if (o.status !== 'drawing') return 0
+  let used = 0
+  let changed = false
+  for (const p of o.data.pages) {
+    if (p.state !== 'wait' || used >= budget - 2) continue
+    if (!p.job) {
+      // submit failed earlier: try again
+      if (p.tries >= 3) { p.state = 'fail'; changed = true; continue }
+      try { p.job = await submit(env, p.face!, o.data.photo); p.tries++; changed = true } catch { p.tries++ ; changed = true }
+      used++; continue
+    }
+    let st
+    try { st = await status(env, p.job); used++ } catch { used++; continue }
+    if (st.status === 'completed' && st.images?.[0]?.url) { p.state = 'done'; p.url = st.images[0].url; changed = true }
+    else if (['failed', 'nsfw', 'canceled'].includes(st.status)) {
+      changed = true
+      if (st.status === 'nsfw') p.err = 'nsfw'
+      if (p.tries >= 3) { p.state = 'fail'; continue }
+      try { p.job = await submit(env, p.face!, o.data.photo); p.tries++ } catch { p.job = undefined; p.tries++ }
+      used++
+    }
+  }
+  const waiting = o.data.pages.some((p) => p.state === 'wait')
+  const faces = o.data.pages.filter((p) => p.face)
+  if (!waiting) {
+    const allFailed = faces.length > 0 && faces.every((p) => p.state === 'fail')
+    if (o.kind === 'preview') {
+      o.status = allFailed ? 'failed' : 'ready'
+      if (allFailed) o.data.err = faces.some((p) => p.err === 'nsfw') ? 'nsfw' : 'failed'
+      changed = true
+      // tell the user in the chat when the app is closed (no status checks for 20 s)
+      if (!allFailed && o.chat && env.BOT_TOKEN && !o.data.notified && Date.now() - (o.data.seen || 0) > 20000) {
+        await tgCall(env, 'sendMessage', {
+          chat_id: o.chat,
+          text: L(o, `✨ ${o.data.nom} бейнесімен алғашқы беттер дайын! Ашып қараңыз.`, `✨ Первые страницы с ${o.data.nom} готовы! Откройте и посмотрите.`),
+          reply_markup: appButton(env, L(o, '📖 Қарау', '📖 Посмотреть'), 'resume'),
+        }).catch(() => {}); used++
+        o.data.notified = true
+      }
+      await saveOrder(env, o)
+      return used
+    }
+    if (allFailed) { o.status = 'failed'; o.data.err = 'failed'; await saveOrder(env, o); return used }
+    // book: claim it, so only one worker builds and sends the PDF
+    const claim = await env.DB.prepare("UPDATE orders SET status = 'sending', updated = ? WHERE id = ? AND status = 'drawing'").bind(Date.now(), o.id).run()
+    if (!claim.meta.changes) return used
+    o.status = 'sending'
+    try {
+      used += await deliver(env, o)
+      o.status = 'ready'
+    } catch (e) {
+      o.data.send_tries = (o.data.send_tries || 0) + 1
+      o.data.err = String(e).slice(0, 200)
+      o.status = o.data.send_tries >= 3 ? 'ready' : 'drawing' // pages are fine, the app can still show them
+    }
+    await saveOrder(env, o)
+    return used
+  }
+  if (changed) await saveOrder(env, o)
+  return used
+}
+
+const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
+const maskCache = new Map<string, PdfImage>()
+const maskFor = (id: string) => {
+  if (!maskCache.has(id)) maskCache.set(id, jpeg(b64(MASKS[id])))
+  return maskCache.get(id)!
+}
+
+/** Builds the A4 PDF (page + new face with a soft oval mask + cover title) and sends it to the chat. */
+async function deliver(env: Env, o: Order): Promise<number> {
+  const W = 595.28, H = 841.89
+  let used = 0
+  const get = async (url: string) => { used++; const r = await fetch(url); if (!r.ok) throw new Error(`get ${r.status} ${url.slice(0, 80)}`); return new Uint8Array(await r.arrayBuffer()) }
+  const pages: Placement[][] = await Promise.all(o.data.pages.map(async (p, i) => {
+    const base = jpeg(await get(new URL('m/' + p.src, env.SITE).toString()))
+    const k = W / base.w, ky = H / base.h
+    const pl: Placement[] = [{ img: base, x: 0, y: 0, w: W, h: H }]
+    const f = FACES[p.src]
+    if (f && p.state === 'done' && p.url) {
+      try {
+        const face = png(await get(p.url))
+        face.smask = maskFor(f.id)
+        const [bx, by, S] = f.box
+        const s = base.w / 720
+        pl.push({ img: face, x: bx * s * k, y: H - (by + S) * s * ky, w: S * s * k, h: S * s * ky })
+      } catch (e) { console.log('face skipped', p.src, String(e)) }
+    }
+    if (i === 0 && o.data.title_layer) {
+      const rgb = await getAsset(env, o.id, 'title_rgb'), mask = await getAsset(env, o.id, 'title_mask')
+      if (rgb && mask) { const t = jpeg(rgb); t.smask = jpeg(mask); pl.push({ img: t, x: 0, y: 0, w: W, h: H }) }
+    }
+    return pl
+  }))
+  const pdf = buildPdf(pages, W, H)
+  if (o.chat && env.BOT_TOKEN) {
+    const name = `${o.data.title.replace(/[^\p{L}\p{N} ]/gu, '').trim().replace(/ +/g, '_') || 'Rosi'}.pdf`
+    o.data.file_id = await sendPdfDoc(env, o.chat, pdf, name,
+      L(o, `📖 ${o.data.title} дайын!\nКітапты басып шығаруға немесе телефоннан оқуға болады.`, `📖 Книга «${o.data.title}» готова!\nЕё можно распечатать или читать с телефона.`),
+      L(o, 'Менің кітаптарым', 'Мои книги'))
+    used++
+  }
+  return used
+}
+
+/** Cron: move every unfinished order forward, newest first, within the subrequest budget. */
+export async function tick(env: Env) {
+  // a send that died halfway: try again
+  await env.DB.prepare("UPDATE orders SET status = 'drawing' WHERE status = 'sending' AND updated < ?").bind(Date.now() - 5 * 60_000).run()
+  // give up on orders older than 6 hours
+  await env.DB.prepare("UPDATE orders SET status = 'failed' WHERE status = 'drawing' AND created < ?").bind(Date.now() - 6 * 3600_000).run()
+  const r = await env.DB.prepare("SELECT * FROM orders WHERE status = 'drawing' ORDER BY updated ASC LIMIT 10").all<Row>()
+  let budget = 45
+  for (const row of r.results) {
+    if (budget < 8) break
+    budget -= await advance(env, fromRow(row), budget).catch((e) => { console.log('tick', row.id, String(e)); return 4 })
+  }
+}
+
+export async function resend(env: Env, o: Order) {
+  if (!o.chat || !o.data.file_id) return false
+  const r = await tgCall(env, 'sendDocument', { chat_id: o.chat, document: o.data.file_id, caption: `📖 ${o.data.title}` })
+  return r.ok
+}
