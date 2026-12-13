@@ -15,6 +15,7 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       HIGGSFIELD_KEY: ${{ secrets.HIGGSFIELD_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - name: Check secrets
@@ -35,3 +36,7 @@ jobs:
         if: steps.chk.outputs.ok == '1'
         working-directory: worker
         run: printf '%s' "$HIGGSFIELD_KEY" | npx --yes wrangler@4 secret put HF_KEY
+      - name: Set Telegram bot token
+        if: steps.chk.outputs.ok == '1' && env.TELEGRAM_BOT_TOKEN != ''
+        working-directory: worker
+        run: printf '%s' "$TELEGRAM_BOT_TOKEN" | npx --yes wrangler@4 secret put BOT_TOKEN

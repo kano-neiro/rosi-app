@@ -83,3 +83,9 @@ export const MEDIA = {
   gift: m('gift_pack.jpg'),
   books: m('books_photo.jpg'),
 }
+
+// Все страницы готовой книги (без размытия). Лица меняются там, где есть разметка (см. gen.ts).
+export function bookPages(p: Product, g: Gender, age: Age): string[] {
+  if (p === 'ertegi' && g === 'girl') return [m('aiaru_1_clean.jpg'), ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => m(`aiaru_${i}.jpg`))]
+  return previewPages(p, g, age).filter((x) => !x.locked).map((x) => x.src)
+}

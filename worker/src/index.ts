@@ -15,6 +15,7 @@ export interface Env {
   SITE: string // public site root, e.g. https://kano-neiro.github.io/rosi-app/
   MODEL?: string // Higgsfield endpoint path, default marketing-studio/image/sunburst
   QUALITY?: string
+  REQUIRE_TG?: string // '1' = only requests from inside Telegram may generate
 }
 
 const API = 'https://api.higgsfield.ai'
@@ -26,6 +27,13 @@ const EXPIRES = '86400'
 const PAGES: Record<string, { file: string; hint: string }> = {
   aiaru_1: { file: 'faces/aiaru_1.jpg', hint: 'a winter fairy-tale princess in a blue fur cape holding a teddy bear, with a snowflake tiara' },
   aiaru_2: { file: 'faces/aiaru_2.jpg', hint: 'a princess in a yellow ball gown with a golden tiara, in a pink palace room' },
+  aiaru_3: { file: 'faces/aiaru_3.jpg', hint: 'a girl in a light blue dress with big red hair bows, looking down at a sweet in her hands' },
+  aiaru_4: { file: 'faces/aiaru_4.jpg', hint: 'a girl in a purple dress with red flowers in her hair, looking at a tiny doll' },
+  aiaru_5: { file: 'faces/aiaru_5.jpg', hint: 'a girl in a green dress with a big red flower in her hair, holding a teddy bear and looking down' },
+  aiaru_6: { file: 'faces/aiaru_6.jpg', hint: 'a smiling girl in a light blue ballet dress with blue hair bows, dancing' },
+  aiaru_7: { file: 'faces/aiaru_7.jpg', hint: 'a smiling girl with a small tiara and long wavy hair in a peach ball gown, dancing' },
+  aiaru_8: { file: 'faces/aiaru_8.jpg', hint: 'a smiling girl with a golden tiara and long wavy hair in a red ball gown, dancing' },
+  aiaru_9: { file: 'faces/aiaru_9.jpg', hint: 'a smiling girl with a small tiara in a rainbow dress, seen slightly from the side, pointing' },
 }
 
 const prompt = (hint: string) =>
@@ -38,7 +46,7 @@ const prompt = (hint: string) =>
 
 // Simple per-isolate limiter. Good enough for testing; real limits come with orders.
 const hits = new Map<string, number[]>()
-function limited(ip: string, max = 12, windowMs = 3600_000) {
+function limited(ip: string, max = 60, windowMs = 3600_000) {
   const now = Date.now()
   const arr = (hits.get(ip) || []).filter((t) => now - t < windowMs)
   if (arr.length >= max) return true
@@ -125,7 +133,7 @@ export default {
 
       if (url.pathname === '/swap' && req.method === 'POST') {
         if (!cors(req)['Access-Control-Allow-Origin']) return json(req, { error: 'origin' }, 403)
-        if (env.BOT_TOKEN && !(await validInitData(req.headers.get('X-Tg-Init-Data') || '', env.BOT_TOKEN)))
+        if (env.REQUIRE_TG === '1' && env.BOT_TOKEN && !(await validInitData(req.headers.get('X-Tg-Init-Data') || '', env.BOT_TOKEN)))
           return json(req, { error: 'telegram' }, 401)
         if (limited(req.headers.get('CF-Connecting-IP') || 'x')) return json(req, { error: 'limit' }, 429)
 
@@ -139,6 +147,23 @@ export default {
         const photoUrl = await uploadPhoto(env, photo)
         const jobs = await Promise.all(pages.map(async (page) => ({ page, id: await submit(env, page, photoUrl) })))
         return json(req, { jobs })
+      }
+
+      if (url.pathname === '/send-pdf' && req.method === 'POST') {
+        if (!env.BOT_TOKEN) return json(req, { error: 'no_bot' }, 503)
+        const init = req.headers.get('X-Tg-Init-Data') || ''
+        if (!(await validInitData(init, env.BOT_TOKEN))) return json(req, { error: 'telegram' }, 401)
+        const user = JSON.parse(new URLSearchParams(init).get('user') || '{}') as { id?: number }
+        if (!user.id) return json(req, { error: 'telegram' }, 401)
+        const form = await req.formData()
+        const pdf = form.get('pdf')
+        if (!(pdf instanceof File) || pdf.size > 45 * 1024 * 1024) return json(req, { error: 'pdf' }, 400)
+        const out = new FormData()
+        out.append('chat_id', String(user.id))
+        out.append('caption', 'Кітабыңыз дайын! / Ваша книга готова! 📖')
+        out.append('document', new File([await pdf.arrayBuffer()], pdf.name || 'book.pdf', { type: 'application/pdf' }))
+        const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendDocument`, { method: 'POST', body: out })
+        return json(req, { ok: r.ok }, r.ok ? 200 : 502)
       }
 
       const m = url.pathname.match(/^\/(status|img)\/([^/]+)$/)

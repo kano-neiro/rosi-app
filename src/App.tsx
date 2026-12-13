@@ -5,19 +5,24 @@ import type { Lang } from './i18n'
 import { declineName, validName } from './declension'
 import type { NameForms } from './declension'
 import {
-  BUNDLE_PRICE, CITIES, DELIVERY, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, SHEET_PAGES, WAIT_MEDIA, minPrice, previewPages,
+  BUNDLE_PRICE, CITIES, DELIVERY, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, SHEET_PAGES, WAIT_MEDIA, minPrice, previewPages, bookPages,
 } from './data'
 import type { Age, Format, Gender, Product } from './data'
 import { haptic, startParam, tg } from './tg'
 import * as music from './music'
-import { canSwap, swapFaces } from './gen'
-import type { SwapError } from './gen'
+import { canSwap, checkJob, faceFor, sendPdf, submitSwap, swapFaces } from './gen'
+import type { Job, SwapError } from './gen'
+import { getPage, savePage, deleteBook } from './store'
+import { burnCover, makePdf } from './book'
 
 type Screen = 'welcome' | 'product' | 'hero' | 'name' | 'photo' | 'waiting' | 'preview' | 'format' | 'delivery' | 'payment' | 'thanks' | 'books'
 type PhotoErr = 'noface' | 'many' | 'small' | 'dark' | 'side'
 type PhotoStatus = 'idle' | 'checking' | 'ok' | PhotoErr
 type BookStatus = 'drawing' | 'pdf' | 'accepted' | 'printing' | 'shipping' | 'delivered'
-type Book = { id: string; product: Product; gender: Gender; age: Age; forms: NameForms; format: Format; status: BookStatus; cover: string; created: number }
+type Book = {
+  id: string; product: Product; gender: Gender; age: Age; forms: NameForms; format: Format; status: BookStatus; cover: string; created: number
+  pages?: string[]; jobs?: Job[]; fails?: number; ready?: boolean
+}
 
 type State = {
   lang: Lang; screen: Screen; history: Screen[]
@@ -31,6 +36,10 @@ type State = {
 }
 
 const KEY = 'rosi-proto-v1'
+// Реальная оплата (Aitole/Kaspi) ещё не подключена, поэтому пока заказ оформляется без оплаты.
+// Когда подключим, тестовый режим останется только для Telegram-id из этого списка.
+const TEST_IDS: number[] = []
+const TEST_MODE = true || TEST_IDS.length > 0
 const initial: State = {
   lang: 'kk', screen: 'welcome', history: [], product: null, gender: null, age: null, name: '', formsOverride: null,
   photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null, bundle: false,
@@ -179,14 +188,50 @@ export default function App() {
 
   // simulate PDF readiness for fresh pdf books
   useEffect(() => {
-    const pending = s.books.filter((b) => b.status === 'drawing')
+    const pending = s.books.filter((b) => b.status === 'drawing' && !b.pages)
     if (!pending.length) return
     const id = setTimeout(() => {
-      setS((o) => ({ ...o, books: o.books.map((b) => (b.status === 'drawing' ? { ...b, status: 'pdf' } : b)) }))
+      setS((o) => ({ ...o, books: o.books.map((b) => (b.status === 'drawing' && !b.pages ? { ...b, status: 'pdf' } : b)) }))
       haptic.ok(); showToast(tr(s.lang, 'b.pdfReady'))
     }, 7000)
     return () => clearTimeout(id)
   }, [s.books, s.lang])
+
+  // real books: keep checking the page jobs until every page is drawn (survives closing the app)
+  const busy = useRef(false)
+  useEffect(() => {
+    const id = setInterval(async () => {
+      if (busy.current) return
+      const work = s.books.filter((b) => b.jobs && b.jobs.length)
+      if (!work.length) return
+      busy.current = true
+      try {
+        for (const b of work) {
+          for (const job of b.jobs!) {
+            let res: string | 'wait' | 'retry'
+            try { res = await checkJob(job) } catch { res = 'retry' }
+            if (res === 'wait') continue
+            if (res === 'retry') {
+              // one more try with the same photo, then give up on that page (the template stays)
+              const photo = s.photo
+              const again = photo && (b.fails || 0) < 3 ? await submitSwap(photo, [job.src]).catch(() => []) : []
+              setS((o) => ({ ...o, books: o.books.map((x) => x.id !== b.id ? x : { ...x, fails: (x.fails || 0) + 1, jobs: [...(x.jobs || []).filter((j) => j.id !== job.id), ...again] }) }))
+              continue
+            }
+            await savePage(b.id, job.src, res)
+            setS((o) => ({ ...o, books: o.books.map((x) => x.id !== b.id ? x : { ...x, jobs: (x.jobs || []).filter((j) => j.id !== job.id) }) }))
+          }
+        }
+      } finally { busy.current = false }
+    }, 4000)
+    return () => clearInterval(id)
+  }, [s.books, s.photo])
+  useEffect(() => {
+    const done = s.books.filter((b) => b.pages && b.jobs && !b.jobs.length && !b.ready)
+    if (!done.length) return
+    setS((o) => ({ ...o, books: o.books.map((b) => done.some((d) => d.id === b.id) ? { ...b, ready: true, status: b.format === 'print' ? 'accepted' : 'pdf' } : b) }))
+    haptic.ok(); showToast(tr(s.lang, 'b.ready'))
+  }, [s.books])
 
   const isDamu = s.product === 'damu'
   const flow: Screen[] = isDamu ? ['product', 'hero', 'name', 'preview'] : ['product', 'hero', 'name', 'photo', 'preview']
@@ -378,15 +423,30 @@ export default function App() {
   if (s.screen === 'payment') {
     body = <Payment t={t} s={s} forms={forms} />
     const total = orderTotal(s)
-    main = <PayBtn label={t('pay.cta', { total: fmt(total) })} onPaid={() => {
+    main = <PayBtn label={TEST_MODE ? t('pay.test') : t('pay.cta', { total: fmt(total) })} onPaid={async () => {
       haptic.ok()
-      const mk = (product: Product): Book => ({
-        id: Math.random().toString(36).slice(2, 8), product, gender: s.gender || 'girl', age: s.age || '34', forms,
-        format: s.format || 'pdf', status: s.format === 'print' ? 'accepted' : 'drawing',
-        cover: previewPages(product, s.gender || 'girl', s.age || '34')[0].src, created: Date.now(),
-      })
+      const g = s.gender || 'girl', a = s.age || '34'
+      const mk = (product: Product): Book => {
+        const pages = bookPages(product, g, a)
+        const real = !!s.photo && canSwap(pages)
+        return {
+          id: Math.random().toString(36).slice(2, 8), product, gender: g, age: a, forms,
+          format: s.format || 'pdf', status: real ? 'drawing' : s.format === 'print' ? 'accepted' : 'drawing',
+          cover: previewPages(product, g, a)[0].src, created: Date.now(),
+          ...(real ? { pages, jobs: [] } : {}),
+        }
+      }
       const main = s.product || 'ertegi'
       const list = s.bundle ? [mk(main), mk(main === 'ertegi' ? 'boyamaq' : 'ertegi')] : [mk(main)]
+      // pages already drawn for the preview are reused, the rest are started now
+      for (const b of list) {
+        if (!b.pages) continue
+        for (const src of b.pages) if (s.gen[src]) await savePage(b.id, src, s.gen[src])
+        const todo = b.pages.filter((src) => faceFor(src) && !s.gen[src])
+        b.jobs = todo.length ? await submitSwap(s.photo!, todo).catch(() => []) : []
+        if (todo.length && !b.jobs.length) b.fails = 1
+        if (s.gen[b.pages[0]]) b.cover = s.gen[b.pages[0]]
+      }
       setS((o) => ({ ...o, books: [...list, ...o.books], screen: 'thanks', history: [] }))
     }} />
   }
@@ -842,13 +902,14 @@ function Payment({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
   )
 }
 
-function PayBtn({ label, onPaid }: { label: string; onPaid: () => void }) {
+function PayBtn({ label, onPaid }: { label: string; onPaid: () => void | Promise<void> }) {
   const [loading, setLoading] = useState(false)
-  return <MainBtn label={label} loading={loading} onClick={() => { setLoading(true); setTimeout(onPaid, 1500) }} />
+  return <MainBtn label={label} loading={loading} onClick={() => { if (loading) return; setLoading(true); setTimeout(() => { Promise.resolve(onPaid()).catch(() => setLoading(false)) }, 600) }} />
 }
 
 function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch<React.SetStateAction<State>>; showToast: (m: string) => void }) {
   const [del, setDel] = useState<string | null>(null)
+  const [view, setView] = useState<Book | null>(null)
   const statusOrder: BookStatus[] = ['accepted', 'printing', 'shipping', 'delivered']
   return (
     <>
@@ -875,7 +936,10 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
                   </div>
                 )}
                 <div className="bk-act">
-                  {b.status === 'pdf' && <button onClick={() => showToast('PDF → Telegram')}>{t('b.download')}</button>}
+                  {b.pages && <div className="small">{t('b.pages', { n: b.pages.length - (b.jobs?.length || 0), total: b.pages.length })}</div>}
+                  {b.pages && <button onClick={() => setView(b)}>{t('b.view')}</button>}
+                  {b.pages && b.ready && <PdfBtn t={t} b={b} showToast={showToast} />}
+                  {!b.pages && b.status === 'pdf' && <button onClick={() => showToast('PDF → Telegram')}>{t('b.download')}</button>}
                   {b.format === 'print' && b.status !== 'delivered' && (
                     <button className="ghost" title="демо: следующий статус" onClick={() => setS((o) => ({
                       ...o, books: o.books.map((x) => x.id === b.id ? { ...x, status: statusOrder[Math.min(3, statusOrder.indexOf(x.status) + 1)] } : x),
@@ -897,13 +961,49 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
       }}>
         <svg viewBox="0 0 24 24"><path d="M4 12v7h16v-7M12 3v12M7 8l5-5 5 5" /></svg>{t('b.share')}
       </button>
+      {view && <BookView t={t} b={view} onClose={() => setView(null)} />}
       <Sheet open={!!del} onClose={() => setDel(null)}>
         <div className="sheet-body">
           <p className="center">{t('b.confirm')}</p>
-          <button className="main-btn danger" onClick={() => { setS((o) => ({ ...o, books: o.books.filter((x) => x.id !== del) })); setDel(null) }}>{t('b.yes')}</button>
+          <button className="main-btn danger" onClick={() => { if (del) deleteBook(del).catch(() => {}); setS((o) => ({ ...o, books: o.books.filter((x) => x.id !== del) })); setDel(null) }}>{t('b.yes')}</button>
           <button className="ghost wide" onClick={() => setDel(null)}>{t('b.no')}</button>
         </div>
       </Sheet>
     </>
+  )
+}
+
+async function finalPages(t: T, b: Book) {
+  const out: string[] = []
+  for (const src of b.pages || []) out.push((await getPage(b.id, src).catch(() => undefined)) || src)
+  if (b.product === 'ertegi' && b.gender === 'girl' && out.length)
+    out[0] = await burnCover(out[0], t('cover.ertegi', { gen: b.forms.gen }), `Жаңа жылыңмен, ${b.forms.nom}!`)
+  return out
+}
+
+function BookView({ t, b, onClose }: { t: T; b: Book; onClose: () => void }) {
+  const [pages, setPages] = useState<string[]>([])
+  useEffect(() => { finalPages(t, b).then(setPages) }, [b.id, b.jobs?.length])
+  return (
+    <div className="bookview">
+      <button className="bv-close" onClick={onClose} aria-label="close">✕</button>
+      {pages.map((src, i) => <img key={i} src={src} alt="" loading="lazy" />)}
+    </div>
+  )
+}
+
+function PdfBtn({ t, b, showToast }: { t: T; b: Book; showToast: (m: string) => void }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <button disabled={busy} onClick={async () => {
+      setBusy(true); showToast(t('b.pdfMaking'))
+      try {
+        const pdf = await makePdf(await finalPages(t, b))
+        const name = `Rosi_${b.forms.nom || 'kitap'}.pdf`
+        if (tg()) { showToast(t((await sendPdf(pdf, name)) ? 'b.pdfSent' : 'b.pdfFail')) }
+        else { const a = document.createElement('a'); a.href = URL.createObjectURL(pdf); a.download = name; a.click() }
+      } catch { showToast(t('b.pdfFail')) }
+      setBusy(false)
+    }}>{busy ? '…' : t('b.pdf')}</button>
   )
 }

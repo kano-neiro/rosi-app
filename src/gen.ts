@@ -1,5 +1,5 @@
-// Face swap on preview pages through our small API (the Higgsfield key lives on the server).
-// The model gets a square crop around the hero's face; we paste only an oval with the
+// Face swap on book pages through our small API (the Higgsfield key lives on the server).
+// The model gets a square crop around the hero's face; we paste only a soft oval with the
 // new face back into the page, so the rest of the page stays exactly as drawn.
 import { tg } from './tg'
 
@@ -12,10 +12,17 @@ type Face = { id: string; box: [number, number, number]; oval: [number, number, 
 const FACES: Record<string, Face> = {
   'aiaru_1_clean.jpg': { id: 'aiaru_1', box: [197, 195, 240], oval: [0.48, 0.54, 0.17, 0.24] },
   'aiaru_2.jpg': { id: 'aiaru_2', box: [225, 315, 240], oval: [0.5, 0.56, 0.18, 0.25] },
+  'aiaru_3.jpg': { id: 'aiaru_3', box: [297, 377, 200], oval: [0.5, 0.5, 0.19, 0.23] },
+  'aiaru_4.jpg': { id: 'aiaru_4', box: [283, 366, 200], oval: [0.5, 0.5, 0.19, 0.23] },
+  'aiaru_5.jpg': { id: 'aiaru_5', box: [259, 577, 200], oval: [0.5, 0.5, 0.17, 0.2] },
+  'aiaru_6.jpg': { id: 'aiaru_6', box: [250, 492, 200], oval: [0.5, 0.5, 0.17, 0.22] },
+  'aiaru_7.jpg': { id: 'aiaru_7', box: [144, 410, 200], oval: [0.5, 0.5, 0.17, 0.22] },
+  'aiaru_8.jpg': { id: 'aiaru_8', box: [186, 402, 200], oval: [0.5, 0.5, 0.17, 0.22] },
+  'aiaru_9.jpg': { id: 'aiaru_9', box: [177, 468, 200], oval: [0.5, 0.5, 0.15, 0.2] },
 }
 
 const fileOf = (src: string) => src.split('/').pop() || ''
-export const faceFor = (src: string) => FACES[fileOf(src)]
+export const faceFor = (src: string): Face | undefined => FACES[fileOf(src)]
 export const canSwap = (srcs: string[]) => !!API_BASE && srcs.some((s) => faceFor(s))
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -25,8 +32,11 @@ const loadImg = (src: string) => new Promise<HTMLImageElement>((res, rej) => {
   i.onload = () => res(i); i.onerror = () => rej(new Error('img ' + src)); i.src = src
 })
 
-async function compose(pageSrc: string, face: Face, result: Blob) {
-  const [page, gen] = await Promise.all([loadImg(pageSrc), loadImg(URL.createObjectURL(result))])
+export async function compose(pageSrc: string, result: Blob) {
+  const face = faceFor(pageSrc)!
+  const url = URL.createObjectURL(result)
+  const [page, gen] = await Promise.all([loadImg(pageSrc), loadImg(url)])
+  URL.revokeObjectURL(url)
   const c = document.createElement('canvas'); c.width = page.naturalWidth; c.height = page.naturalHeight
   const ctx = c.getContext('2d')!
   ctx.drawImage(page, 0, 0)
@@ -47,7 +57,7 @@ async function compose(pageSrc: string, face: Face, result: Blob) {
   fx.fillStyle = g; fx.fillRect(-S, -S * 2, S * 2, S * 4)
   fx.restore()
   ctx.drawImage(f, Math.round(x * k), Math.round(y * k))
-  return c.toDataURL('image/jpeg', 0.86)
+  return c.toDataURL('image/jpeg', 0.88)
 }
 
 function dataUrlToBlob(d: string) {
@@ -59,13 +69,15 @@ function dataUrlToBlob(d: string) {
 }
 
 export type SwapError = 'limit' | 'photo' | 'nsfw' | 'failed' | 'network'
+export type Job = { src: string; id: string }
 
-/** Returns page src -> new page (data URL). Calls onStep(0..1) as jobs finish. */
-export async function swapFaces(photo: string, pageSrcs: string[], onStep: (k: number) => void, signal?: AbortSignal): Promise<Record<string, string>> {
+/** Sends the photo once and starts one generation per page that has a face. */
+export async function submitSwap(photo: string, pageSrcs: string[], signal?: AbortSignal): Promise<Job[]> {
   const targets = pageSrcs.filter((s) => faceFor(s))
+  if (!targets.length) return []
   const fd = new FormData()
   fd.append('photo', dataUrlToBlob(photo), 'photo.jpg')
-  fd.append('pages', targets.map((s) => faceFor(s).id).join(','))
+  fd.append('pages', targets.map((s) => faceFor(s)!.id).join(','))
   let r: Response
   try {
     r = await fetch(API_BASE + '/swap', { method: 'POST', body: fd, signal, headers: { 'X-Tg-Init-Data': tg()?.initData || '' } })
@@ -74,27 +86,41 @@ export async function swapFaces(photo: string, pageSrcs: string[], onStep: (k: n
   if (r.status === 400) throw 'photo' as SwapError
   if (!r.ok) throw 'failed' as SwapError
   const { jobs } = (await r.json()) as { jobs: { page: string; id: string }[] }
+  return jobs.map((j) => ({ id: j.id, src: targets.find((s) => faceFor(s)!.id === j.page)! }))
+}
 
+/** One status check. Returns the finished page as a data URL, 'wait', or throws. */
+export async function checkJob(job: Job, signal?: AbortSignal): Promise<string | 'wait'> {
+  const st = await fetch(`${API_BASE}/status/${job.id}`, { signal }).then((x) => x.json()).catch(() => null) as { status: string; ready: boolean } | null
+  if (!st) return 'wait'
+  if (st.status === 'nsfw') throw 'nsfw' as SwapError
+  if (st.status === 'failed' || st.status === 'canceled') throw 'failed' as SwapError
+  if (!st.ready) return 'wait'
+  const img = await fetch(`${API_BASE}/img/${job.id}`, { signal })
+  if (!img.ok) throw 'failed' as SwapError
+  return compose(job.src, await img.blob())
+}
+
+/** Preview: submit and wait for all pages. Returns page src -> new page. */
+export async function swapFaces(photo: string, pageSrcs: string[], onStep: (k: number) => void, signal?: AbortSignal): Promise<Record<string, string>> {
+  const jobs = await submitSwap(photo, pageSrcs, signal)
   const out: Record<string, string> = {}
   let done = 0
   await Promise.all(jobs.map(async (job) => {
-    const src = targets.find((s) => faceFor(s).id === job.page)!
     for (let i = 0; i < 100; i++) {
       await sleep(i < 3 ? 4000 : 2500)
       if (signal?.aborted) throw 'network' as SwapError
-      const st = await fetch(`${API_BASE}/status/${job.id}`, { signal }).then((x) => x.json()).catch(() => null) as { status: string; ready: boolean } | null
-      if (!st) continue
-      if (st.status === 'nsfw') throw 'nsfw' as SwapError
-      if (st.status === 'failed' || st.status === 'canceled') throw 'failed' as SwapError
-      if (st.ready) {
-        const img = await fetch(`${API_BASE}/img/${job.id}`, { signal })
-        if (!img.ok) throw 'failed' as SwapError
-        out[src] = await compose(src, faceFor(src), await img.blob())
-        done++; onStep(done / jobs.length)
-        return
-      }
+      const r = await checkJob(job, signal)
+      if (r !== 'wait') { out[job.src] = r; done++; onStep(done / jobs.length); return }
     }
     throw 'failed' as SwapError
   }))
   return out
+}
+
+/** Sends the finished PDF to the user's Telegram chat through the bot. */
+export async function sendPdf(pdf: Blob, name: string) {
+  const fd = new FormData(); fd.append('pdf', pdf, name)
+  const r = await fetch(API_BASE + '/send-pdf', { method: 'POST', body: fd, headers: { 'X-Tg-Init-Data': tg()?.initData || '' } })
+  return r.ok
 }
