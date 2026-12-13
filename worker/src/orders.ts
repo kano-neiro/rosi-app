@@ -15,7 +15,7 @@ export type PageState = { src: string; face?: string; job?: string; url?: string
 export type OrderData = {
   product: string; gender: string; title: string; nom: string; lang: string
   photo: string; pages: PageState[]; from?: string
-  title_layer?: { w: number; h: number }; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; err?: string
+  title_layer?: { w: number; h: number }; text_pack?: boolean; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; starts?: number; err?: string
 }
 export type Order = { id: string; uid: string; chat: number | null; kind: Kind; status: Status; data: OrderData; created: number; updated: number }
 
@@ -123,6 +123,9 @@ export async function advance(env: Env, o: Order, budget = 40): Promise<number> 
     const claim = await env.DB.prepare("UPDATE orders SET status = 'sending', updated = ? WHERE id = ? AND status = 'drawing'").bind(Date.now(), o.id).run()
     if (!claim.meta.changes) return used
     o.status = 'sending'
+    // count the try before building: a worker killed on its CPU limit never reaches the catch
+    o.data.starts = (o.data.starts || 0) + 1
+    await saveOrder(env, o)
     try {
       used += await deliver(env, o)
       o.status = 'ready'
@@ -150,6 +153,20 @@ async function deliver(env: Env, o: Order): Promise<number> {
   const W = 595.28, H = 841.89
   let used = 0
   const get = async (url: string) => { used++; const r = await fetch(url); if (!r.ok) throw new Error(`get ${r.status} ${url.slice(0, 80)}`); return new Uint8Array(await r.arrayBuffer()) }
+  // story text with the child's name: one JPEG per page, laid over the old text area
+  const texts = new Map<string, { box: number[]; img: PdfImage }>()
+  // the text layer is the heaviest part; if building the PDF died twice, send it without (old text)
+  if (o.data.text_pack && (o.data.starts || 0) <= 2) {
+    try {
+      const pack = await getAsset(env, o.id, 'text_pack')
+      if (pack) {
+        const n = new DataView(pack.buffer, pack.byteOffset, pack.byteLength).getUint32(0)
+        const head = JSON.parse(new TextDecoder().decode(pack.subarray(4, 4 + n))) as { page: string; box: number[]; len: number }[]
+        let p = 4 + n
+        for (const h of head) { texts.set(h.page, { box: h.box, img: jpeg(pack.subarray(p, p + h.len)) }); p += h.len }
+      }
+    } catch (e) { console.log('text pack', String(e)) }
+  }
   const pages: Placement[][] = await Promise.all(o.data.pages.map(async (p, i) => {
     const base = jpeg(await get(new URL('m/' + p.src, env.SITE).toString()))
     const k = W / base.w, ky = H / base.h
@@ -163,6 +180,11 @@ async function deliver(env: Env, o: Order): Promise<number> {
         const s = base.w / 720
         pl.push({ img: face, x: bx * s * k, y: H - (by + S) * s * ky, w: S * s * k, h: S * s * ky })
       } catch (e) { console.log('face skipped', p.src, String(e)) }
+    }
+    const tx = texts.get(p.src)
+    if (tx) {
+      const s = base.w / 720, [x0, y0, x1, y1] = tx.box
+      pl.push({ img: tx.img, x: x0 * s * k, y: H - y1 * s * ky, w: (x1 - x0) * s * k, h: (y1 - y0) * s * ky })
     }
     if (i === 0 && o.data.title_layer) {
       const rgb = await getAsset(env, o.id, 'title_rgb'), mask = await getAsset(env, o.id, 'title_mask')

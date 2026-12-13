@@ -1,7 +1,8 @@
 // Rosi API: keeps the Higgsfield key away from the browser and draws the books on the server.
 //
 // POST /order            form-data: kind (preview|book), product, gender, pages ("a.jpg,b.jpg"), title, nom, lang,
-//                        photo (file) or from (preview order id), title_rgb + title_mask (jpeg, books only)
+//                        photo (file) or from (preview order id), title_rgb + title_mask (jpeg, books only),
+//                        text_pack (story text with the child's name, see src/texts.ts textPack)
 //                        -> { order }
 // GET  /order/:id        -> { order } (also moves it forward)
 // GET  /orders           -> { orders } of this user
@@ -93,6 +94,11 @@ async function createOrder(req: Request, env: Env, me: { uid: string; chat: numb
     await putAsset(env, o.id, 'title_rgb', await rgb.arrayBuffer())
     await putAsset(env, o.id, 'title_mask', await mask.arrayBuffer())
     o.data.title_layer = { w: Math.min(4000, Number(str(f, 'title_w')) || 1440), h: Math.min(6000, Number(str(f, 'title_h')) || 2036) }
+  }
+  const tp = f.get('text_pack')
+  if (kind === 'book' && tp instanceof File && tp.size > 8 && tp.size < 1_900_000) {
+    await putAsset(env, o.id, 'text_pack', await tp.arrayBuffer())
+    o.data.text_pack = true
   }
   await saveOrder(env, o)
   if (kind === 'book' && o.chat && env.BOT_TOKEN) {

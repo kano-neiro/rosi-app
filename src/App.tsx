@@ -16,6 +16,7 @@ import { composeDone, createOrder, fetchOrder, fetchOrders, pageSrc, resendPdf }
 import type { ServerOrder } from './api'
 import { getPage, savePage, deleteBook } from './store'
 import { burnCover, makePdf, titleLayer } from './book'
+import { textPack, withText } from './texts'
 
 type Screen = 'welcome' | 'hero' | 'product' | 'age' | 'name' | 'photo' | 'waiting' | 'preview' | 'format' | 'delivery' | 'payment' | 'thanks' | 'books'
 type PhotoErr = 'noface' | 'many' | 'small' | 'dark' | 'side'
@@ -480,6 +481,8 @@ export default function App() {
             fd.append('title_rgb', tl.rgb, 'title.jpg'); fd.append('title_mask', tl.mask, 'title.bin')
             fd.append('title_w', String(tl.w)); fd.append('title_h', String(tl.h))
           }
+          const tp = await textPack(pages, forms).catch(() => null)
+          if (tp) fd.append('text_pack', tp, 'text.bin')
           try {
             const o = await createOrder(fd)
             b.serverId = o.id; b.done = o.done; b.total = o.total
@@ -960,6 +963,16 @@ function Preview({ t, s, forms, onRedo, onNewPhoto }: { t: T; s: State; forms: N
   const title = t(`cover.${product}`, { gen: forms.gen })
   const isDamu = product === 'damu'
   const cstyle = coverStyle(product, s.gender || 'girl')
+  // open pages with the child's name printed in the story text
+  const [named, setNamed] = useState<Record<string, string>>({})
+  useEffect(() => {
+    let live = true
+    for (const pg of pages) {
+      if (pg.locked || pg.cover) continue
+      withText(pg.src, s.gen[pg.src] || pg.src, forms).then((d) => { if (live) setNamed((o) => ({ ...o, [pg.src]: d })) }).catch(() => {})
+    }
+    return () => { live = false }
+  }, [s.gen, forms.nom, forms.gen, forms.dat, forms.acc, product, s.gender])
   return (
     <div className="preview">
       <Sparkles />
@@ -969,7 +982,7 @@ function Preview({ t, s, forms, onRedo, onNewPhoto }: { t: T; s: State; forms: N
         {pages.map((pg, i) => (
           <div key={i} className={`page ${pg.locked ? 'locked' : ''}`}>
             <div className="pg-inner">
-              <img src={s.gen[pg.src] || pg.src} alt="" />
+              <img src={named[pg.src] || s.gen[pg.src] || pg.src} alt="" />
               {pg.cover && <div className={`cover-title ct-${cstyle}`}>{title}</div>}
               {pg.cover && cstyle === 'gold' && <div className="cover-ribbon">Жаңа жылыңмен, {forms.nom}!</div>}
             </div>
@@ -1110,6 +1123,9 @@ async function finalPages(t: T, b: Book) {
   const st = coverStyle(b.product, b.gender)
   if (st !== 'damu' && out.length)
     out[0] = await burnCover(out[0], st, t(`cover.${b.product}`, { gen: b.forms.gen }), st === 'gold' ? `Жаңа жылыңмен, ${b.forms.nom}!` : undefined)
+  // the child's name in the story text
+  const srcs = b.pages || []
+  for (let i = 1; i < out.length; i++) out[i] = await withText(srcs[i] || '', out[i], b.forms).catch(() => out[i])
   return out
 }
 

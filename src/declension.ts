@@ -48,6 +48,14 @@ export function declineName(raw: string): NameForms {
   return { nom, gen, dat, acc }
 }
 
+/** The particle да/де/та/те after the name (Айдай да, Ерсін де, Марат та). */
+export function daParticle(name: string): string {
+  const n = name.trim()
+  if (!n) return 'да'
+  const f = isFront(n)
+  return lastKind(n) === 'voiceless' ? (f ? 'те' : 'та') : f ? 'де' : 'да'
+}
+
 export function validName(s: string): 'empty' | 'chars' | 'long' | null {
   const t = s.trim()
   if (!t) return 'empty'

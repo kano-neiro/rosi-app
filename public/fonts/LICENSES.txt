@@ -1,0 +1,5 @@
+Fonts for the story text, subset to Latin + Cyrillic (Kazakh letters included):
+serif.woff2, serifi.woff2  PT Serif Bold / Bold Italic (ParaType), SIL Open Font License 1.1
+sans.woff2                 Open Sans Bold, SIL Open Font License 1.1
+cond.woff2, condb.woff2    Roboto Condensed Medium / Bold, SIL Open Font License 1.1
+wide.woff2                 DejaVu Sans Bold, Bitstream Vera / DejaVu free license
