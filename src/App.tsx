@@ -10,6 +10,8 @@ import {
 import type { Age, Format, Gender, Product } from './data'
 import { haptic, startParam, tg } from './tg'
 import * as music from './music'
+import { canSwap, swapFaces } from './gen'
+import type { SwapError } from './gen'
 
 type Screen = 'welcome' | 'product' | 'hero' | 'name' | 'photo' | 'waiting' | 'preview' | 'format' | 'delivery' | 'payment' | 'thanks' | 'books'
 type PhotoErr = 'noface' | 'many' | 'small' | 'dark' | 'side'
@@ -25,13 +27,14 @@ type State = {
   redos: number; format: Format | null; bundle: boolean
   delivery: { name: string; phone: string; city: string; addr: string; note: string }
   books: Book[]; source: string
+  gen: Record<string, string>
 }
 
 const KEY = 'rosi-proto-v1'
 const initial: State = {
   lang: 'kk', screen: 'welcome', history: [], product: null, gender: null, age: null, name: '', formsOverride: null,
   photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null, bundle: false,
-  delivery: { name: '', phone: '', city: '', addr: '', note: '' }, books: [], source: 'direct',
+  delivery: { name: '', phone: '', city: '', addr: '', note: '' }, books: [], source: 'direct', gen: {},
 }
 
 function load(): State {
@@ -294,7 +297,8 @@ export default function App() {
 
   /* ---------- 6. Waiting ---------- */
   if (s.screen === 'waiting') {
-    body = <Waiting t={t} forms={forms} onDone={() => { haptic.ok(); setS((o) => ({ ...o, screen: 'preview' })) }} />
+    body = <Waiting t={t} s={s} forms={forms} onDone={(gen) => { haptic.ok(); setS((o) => ({ ...o, gen: gen || o.gen, screen: 'preview' })) }}
+      onFail={() => { haptic.err(); setS((o) => ({ ...o, redos: Math.min(FREE_REDOS, o.redos + 1) })) }} onNewPhoto={() => go('photo')} />
   }
 
   /* ---------- 7. Preview ---------- */
@@ -409,7 +413,7 @@ export default function App() {
     body = <Books t={t} s={s} setS={setS} showToast={showToast} />
     main = <MainBtn label={t('b.another')} onClick={() => setS((o) => ({
       ...o, screen: 'product', history: ['books'], product: null, gender: null, age: null, name: '', formsOverride: null,
-      photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null, bundle: false,
+      photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null, bundle: false, gen: {},
     }))} />
   }
 
@@ -613,7 +617,7 @@ function PhotoStep({ t, s, forms, up, onTerms }: { t: T; s: State; forms: NameFo
   const onPick = (f?: File) => {
     if (!f) return
     readFile(f, (url, w, h) => {
-      up({ photo: url }); setStatus('checking')
+      up({ photo: url, gen: {} }); setStatus('checking')
       setTimeout(() => {
         const e: PhotoStatus = demoErr || (Math.min(w, h) < 300 ? 'small' : 'ok')
         setStatus(e); if (e === 'ok') haptic.ok(); else haptic.err()
@@ -703,16 +707,45 @@ function BookDraw() {
   )
 }
 
-function Waiting({ t, forms, onDone }: { t: T; forms: NameForms; onDone: () => void }) {
+function Waiting({ t, s, forms, onDone, onFail, onNewPhoto }: {
+  t: T; s: State; forms: NameForms; onDone: (gen?: Record<string, string>) => void; onFail: () => void; onNewPhoto: () => void
+}) {
   const [p, setP] = useState(0)
+  const [err, setErr] = useState<SwapError | null>(null)
+  const [run, setRun] = useState(0)
   useEffect(() => {
-    const start = Date.now(), D = 9000
+    const srcs = previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34').filter((x) => !x.locked).map((x) => x.src)
+    const real = !!s.photo && canSwap(srcs)
+    const start = Date.now(), D = real ? 70000 : 9000
+    let real_k = 0, stopped = false
+    setErr(null); setP(0)
     const id = setInterval(() => {
-      const k = Math.min(1, (Date.now() - start) / D); setP(k)
-      if (k >= 1) { clearInterval(id); setTimeout(onDone, 300) }
-    }, 80)
-    return () => clearInterval(id)
-  }, [])
+      const time_k = Math.min(1, (Date.now() - start) / D)
+      const k = real ? Math.min(0.95, Math.max(real_k, 1 - Math.pow(1 - time_k, 2)) * 0.95) : time_k
+      setP(k)
+      if (!real && k >= 1) { clearInterval(id); setTimeout(() => onDone(), 300) }
+    }, 120)
+    const ac = new AbortController()
+    if (real) {
+      swapFaces(s.photo!, srcs, (k) => { real_k = k }, ac.signal)
+        .then((gen) => { if (stopped) return; clearInterval(id); setP(1); setTimeout(() => onDone(gen), 400) })
+        .catch((e) => { if (stopped) return; clearInterval(id); setErr(typeof e === 'string' ? e as SwapError : 'failed'); onFail() })
+    }
+    return () => { stopped = true; clearInterval(id); ac.abort() }
+  }, [run])
+  if (err) {
+    return (
+      <div className="waiting">
+        <BookDraw />
+        <h1 className="fade-up">{t('wt.err.title')}</h1>
+        <Razia text={t(`wt.err.${err}`)} />
+        <div className="pv-actions">
+          <button className="link" onClick={() => setRun((x) => x + 1)}>{t('wt.err.retry')}</button>
+          <button className="link" onClick={onNewPhoto}>{t('pv.newPhoto')}</button>
+        </div>
+      </div>
+    )
+  }
   const step = p < 0.25 ? 1 : p < 0.6 ? 2 : p < 0.9 ? 3 : 4
   return (
     <div className="waiting">
@@ -758,7 +791,7 @@ function Preview({ t, s, forms, onRedo, onNewPhoto }: { t: T; s: State; forms: N
         {pages.map((pg, i) => (
           <div key={i} className={`page ${pg.locked ? 'locked' : ''}`}>
             <div className="pg-inner">
-              <img src={pg.src} alt="" />
+              <img src={s.gen[pg.src] || pg.src} alt="" />
               {pg.cover && <div className={`cover-title ct-${product} ct-${s.gender}`}>{title}</div>}
               {pg.cover && product === 'ertegi' && s.gender === 'girl' && <div className="cover-ribbon">Жаңа жылыңмен, {forms.nom}!</div>}
             </div>

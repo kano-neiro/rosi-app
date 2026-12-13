@@ -1,0 +1,12 @@
+name = "rosi-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+SITE = "https://kano-neiro.github.io/rosi-app/"
+MODEL = "marketing-studio/image/sunburst"
+QUALITY = "high"
+
+[observability]
+enabled = true
