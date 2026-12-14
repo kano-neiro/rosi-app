@@ -8,7 +8,7 @@ type TG = {
   initDataUnsafe?: { user?: { first_name?: string }; start_param?: string }
   setHeaderColor?: (c: string) => void
   setBackgroundColor?: (c: string) => void
-  requestContact?: (cb: (ok: boolean, res?: unknown) => void) => void
+  requestContact?: (cb: (ok: boolean, res?: { responseUnsafe?: { contact?: { phone_number?: string } } }) => void) => void
 }
 
 export function tg(): TG | null {

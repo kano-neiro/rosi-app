@@ -16,9 +16,9 @@
 // Who is who: a Telegram user (checked initData) or, outside Telegram, a random client id.
 import type { Env } from './env'
 import { MAX_PHOTO, PAGES, status, submit, uploadPhoto } from './hf'
-import { appButton, hmac, tgCall, validInitData } from './tgapi'
-import { advance, countToday, getOrder, listOrders, publicOrder, putAsset, resend, saveOrder, startPages, tick } from './orders'
-import type { Kind, Order } from './orders'
+import { admins, appButton, ensureHook, hmac, tgCall, validInitData } from './tgapi'
+import { advance, countToday, getOrder, listOrders, publicOrder, putAsset, resend, saveOrder, stageText, startPages, tick } from './orders'
+import type { Kind, Order, Stage } from './orders'
 
 const ORIGINS = ['https://kano-neiro.github.io']
 const UUID = /^[0-9a-f-]{36}$/i
@@ -85,7 +85,7 @@ async function createOrder(req: Request, env: Env, me: Me) {
   const f = await req.formData()
   const kind = str(f, 'kind') as Kind
   if (kind !== 'preview' && kind !== 'book') return json(req, { error: 'kind' }, 400)
-  const admin = !!env.ADMIN_CHAT && me.uid === `tg:${env.ADMIN_CHAT}`
+  const admin = !!me.chat && admins(env).includes(me.chat)
   if (kind === 'preview') {
     const product = str(f, 'product', 20)
     if (!FREE_PREVIEW.includes(product)) return json(req, { error: 'product' }, 400)
@@ -128,6 +128,10 @@ async function createOrder(req: Request, env: Env, me: Me) {
   if (kind === 'book') {
     o.data.format = str(f, 'format', 10) === 'print' ? 'print' : 'pdf'
     try { const d = JSON.parse(str(f, 'delivery', 1500) || 'null'); if (d && typeof d === 'object') o.data.delivery = d } catch { /* no address */ }
+    if (o.data.format === 'print') {
+      o.data.stage = 'accepted'
+      if (me.user) o.data.delivery = { ...(o.data.delivery || {}), tg: { username: me.user.username || '', first_name: me.user.first_name || '' } }
+    }
   }
   const tp = f.get('text_pack')
   if (kind === 'book' && tp instanceof File && tp.size > 8 && tp.size < 1_900_000) {
@@ -136,7 +140,11 @@ async function createOrder(req: Request, env: Env, me: Me) {
   }
   await saveOrder(env, o)
   if (kind === 'preview') await env.DB.prepare('INSERT OR REPLACE INTO previews (uid, product, order_id, at) VALUES (?, ?, ?, ?)').bind(me.uid, o.data.product, o.id, Date.now()).run()
-  if (kind === 'book' && o.chat && env.BOT_TOKEN) {
+  if (kind === 'book' && o.chat && env.BOT_TOKEN && o.data.format === 'print') {
+    const kk = `✅ Тапсырыс қабылданды: «${o.data.title}».\nКітапты баспаға дайындап жатырмыз, ол 1–2 күнде басылады.\nЖеткізу ақысы бөлек: қалаңызға қарай есептеп, осы чатқа жазамыз.`
+    const ru = `✅ Заказ принят: «${o.data.title}».\nГотовим книгу к печати, её напечатают за 1–2 дня.\nДоставка оплачивается отдельно: посчитаем по вашему городу и напишем в этот чат.`
+    await tgCall(env, 'sendMessage', { chat_id: o.chat, text: o.data.lang === 'ru' ? ru : kk, reply_markup: appButton(env, o.data.lang === 'ru' ? 'Мои книги' : 'Менің кітаптарым', 'books') }).catch(() => {})
+  } else if (kind === 'book' && o.chat && env.BOT_TOKEN) {
     const kk = `⏳ «${o.data.title}» жасалып жатыр.\nШамамен 3–5 минут. Қосымшаны жаба беріңіз: кітап дайын болғанда PDF осы чатқа келеді.`
     const ru = `⏳ «${o.data.title}» уже рисуется.\nПримерно 3–5 минут. Приложение можно закрыть: готовая книга в PDF придёт в этот чат.`
     await tgCall(env, 'sendMessage', { chat_id: o.chat, text: o.data.lang === 'ru' ? ru : kk, reply_markup: appButton(env, o.data.lang === 'ru' ? 'Мои книги' : 'Менің кітаптарым', 'books') }).catch(() => {})
@@ -157,7 +165,30 @@ export default {
         if (!env.BOT_TOKEN) return new Response('no', { status: 503 })
         const want = [...(await hmac(new TextEncoder().encode('hook'), env.BOT_TOKEN))].slice(0, 16).map((x) => x.toString(16).padStart(2, '0')).join('')
         if (req.headers.get('X-Telegram-Bot-Api-Secret-Token') !== want) return new Response('no', { status: 403 })
-        const upd = (await req.json()) as { message?: { chat: { id: number }; text?: string; from?: TgUser } }
+        const upd = (await req.json()) as {
+          message?: { chat: { id: number }; text?: string; from?: TgUser }
+          callback_query?: { id: string; from: { id: number }; data?: string }
+        }
+        const cb = upd.callback_query
+        if (cb) {
+          // an owner moved a print order: tell the customer
+          const m = (cb.data || '').match(/^st:(printing|shipping|delivered):([0-9a-f-]{36})$/)
+          let note = 'Нет доступа'
+          if (m && admins(env).includes(cb.from.id)) {
+            const o = await getOrder(env, m[2])
+            const st = m[1] as Stage
+            if (!o) note = 'Заказ не найден'
+            else if (o.data.stage === st) note = 'Уже отмечено'
+            else {
+              o.data.stage = st
+              await saveOrder(env, o)
+              const ok = o.chat ? (await tgCall(env, 'sendMessage', { chat_id: o.chat, text: stageText(o, st), reply_markup: appButton(env, o.data.lang === 'ru' ? 'Мои книги' : 'Менің кітаптарым', 'books') }).catch(() => null))?.ok : false
+              note = ok ? 'Клиенту отправлено ✓' : 'Отмечено, но клиенту написать не удалось'
+            }
+          }
+          await tgCall(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: note, show_alert: note !== 'Клиенту отправлено ✓' }).catch(() => {})
+          return new Response('ok')
+        }
         const msg = upd.message
         if (msg) await env.DB.prepare('INSERT INTO bot_msgs (chat, name, username, text, at) VALUES (?, ?, ?, ?, ?)')
           .bind(msg.chat.id, msg.from?.first_name || null, msg.from?.username || null, (msg.text || '').slice(0, 200), Date.now()).run().catch(() => {})
@@ -248,6 +279,6 @@ export default {
   },
 
   async scheduled(_c: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(tick(env))
+    ctx.waitUntil(ensureHook(env).catch(() => {}).then(() => tick(env)))
   },
 }

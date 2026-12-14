@@ -8,6 +8,7 @@ import { MASKS } from './masks'
 import { buildPdf, jpeg, png } from './pdf'
 import type { Placement, PdfImage } from './pdf'
 import { appButton, sendPdfDoc, tgCall } from './tgapi'
+import { admins } from './tgapi'
 
 export type Kind = 'preview' | 'book'
 export type Status = 'drawing' | 'sending' | 'ready' | 'failed'
@@ -15,7 +16,7 @@ export type PageState = { src: string; face?: string; job?: string; url?: string
 export type OrderData = {
   product: string; gender: string; title: string; nom: string; lang: string
   photo: string; pages: PageState[]; from?: string
-  title_layer?: { w: number; h: number }; text_pack?: boolean; format?: 'pdf' | 'print'; delivery?: Record<string, unknown>; admin_sent?: boolean; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; starts?: number; err?: string
+  title_layer?: { w: number; h: number }; text_pack?: boolean; format?: 'pdf' | 'print'; delivery?: Record<string, unknown>; admin_sent?: boolean; cust_sent?: boolean; stage?: Stage; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; starts?: number; err?: string
 }
 export type Order = { id: string; uid: string; chat: number | null; kind: Kind; status: Status; data: OrderData; created: number; updated: number }
 
@@ -49,12 +50,34 @@ async function getAsset(env: Env, id: string, name: string) {
 }
 
 /** What the app sees. Finished pages are fetched through /img/:job. */
+export type Stage = 'accepted' | 'printing' | 'shipping' | 'delivered'
+export const STAGES: Stage[] = ['printing', 'shipping', 'delivered']
+
+/** Buttons under a print order in the owners' chat: each one tells the customer. */
+export const adminKb = (o: Order) => ({
+  inline_keyboard: [
+    [{ text: '🖨 Отдали в типографию', callback_data: `st:printing:${o.id}` }],
+    [{ text: '📦 Книга готова, доставка', callback_data: `st:shipping:${o.id}` }],
+    [{ text: '✅ Доставлено', callback_data: `st:delivered:${o.id}` }],
+  ],
+})
+
+/** What the customer gets when the owners move a print order. */
+export function stageText(o: Order, st: Stage) {
+  const t = o.data.title
+  if (st === 'printing') return L(o, `🖨 «${t}» баспаға жіберілді. Кітап 1–2 күнде дайын болады.`, `🖨 «${t}» отдали в типографию. Книга будет готова через 1–2 дня.`)
+  if (st === 'shipping') return L(o, `📦 «${t}» басылып шықты! Жеткізу құнын есептеп, осы чатқа жазамыз.`, `📦 «${t}» напечатана! Посчитаем стоимость доставки и напишем в этот чат.`)
+  if (st === 'delivered') return L(o, `✅ «${t}» жеткізілді. Рахмет! Пікіріңізді жазсаңыз, қатты қуанамыз 🌸`, `✅ «${t}» доставлена. Спасибо! Будем рады вашему отзыву 🌸`)
+  return ''
+}
+
 export const publicOrder = (o: Order) => ({
   id: o.id, kind: o.kind, status: o.status, created: o.created,
   product: o.data.product, gender: o.data.gender, title: o.data.title, nom: o.data.nom,
   pages: o.data.pages.map((p) => ({ src: p.src, job: p.state === 'done' ? p.job : undefined, state: p.state })),
   done: o.data.pages.filter((p) => p.state !== 'wait').length, total: o.data.pages.length,
-  pdf: !!o.data.file_id, err: o.data.err,
+  pdf: !!o.data.file_id && o.data.format !== 'print', err: o.data.err,
+  format: o.data.format, stage: o.data.format === 'print' ? o.data.stage || 'accepted' : undefined,
 })
 
 const L = (o: Order, kk: string, ru: string) => (o.data.lang === 'ru' ? ru : kk)
@@ -194,31 +217,40 @@ async function deliver(env: Env, o: Order): Promise<number> {
     return pl
   }))
   const pdf = buildPdf(pages, W, H)
-  if (o.chat && env.BOT_TOKEN) {
-    const name = `${o.data.title.replace(/[^\p{L}\p{N} ]/gu, '').trim().replace(/ +/g, '_') || 'Rosi'}.pdf`
-    o.data.file_id = await sendPdfDoc(env, o.chat, pdf, name,
-      L(o, `📖 ${o.data.title} дайын!\nКітапты басып шығаруға немесе телефоннан оқуға болады.`, `📖 Книга «${o.data.title}» готова!\nЕё можно распечатать или читать с телефона.`),
-      L(o, 'Менің кітаптарым', 'Мои книги'))
-    used++
+  const name = `${o.data.title.replace(/[^\p{L}\p{N} ]/gu, '').trim().replace(/ +/g, '_') || 'Rosi'}.pdf`
+  if (o.data.format !== 'print') {
+    if (o.chat && env.BOT_TOKEN) {
+      o.data.file_id = await sendPdfDoc(env, o.chat, pdf, name,
+        L(o, `📖 ${o.data.title} дайын!\nКітапты басып шығаруға немесе телефоннан оқуға болады.`, `📖 Книга «${o.data.title}» готова!\nЕё можно распечатать или читать с телефона.`),
+        L(o, 'Менің кітаптарым', 'Мои книги'))
+      used++
+    }
+    return used
   }
-  // a printed book: the owner gets the PDF and the address in the admin chat
-  if (o.data.format === 'print' && env.ADMIN_CHAT && env.BOT_TOKEN && !o.data.admin_sent) {
+  // a printed book: only the owners get the PDF, with the address and buttons that tell the customer
+  const owners = admins(env)
+  if (owners.length && env.BOT_TOKEN && !o.data.admin_sent) {
     const d = (o.data.delivery || {}) as Record<string, string | number | boolean>
+    const u = (o.data.delivery as { tg?: { username?: string; first_name?: string } } | undefined)?.tg
     const cap = [
-      `🖨 Печать: «${o.data.title}»${d.bundle ? ' (комплект)' : ''}`,
-      `Имя: ${d.name || '-'} · Тел: ${d.phone || '-'}`,
+      `🖨 Заказ на печать: «${o.data.title}»${d.bundle ? ' (комплект)' : ''}`,
+      `Получатель: ${d.name || '-'} · Тел: ${d.phone || '-'}`,
       `Город: ${d.city || '-'} · Адрес: ${d.addr || '-'}`,
       d.note ? `Комментарий: ${d.note}` : '',
-      `Сумма: ${d.total || '-'} ₸ · Заказ ${o.id.slice(0, 8)}${o.chat ? ` · tg ${o.chat}` : ''}`,
+      u?.username ? `Telegram: @${u.username}` : u?.first_name ? `Telegram: ${u.first_name}` : '',
+      `Оплачено за книгу: ${d.total || '-'} ₸. Доставку посчитать и написать клиенту.`,
+      `Заказ ${o.id.slice(0, 8)}`,
     ].filter(Boolean).join('\n').slice(0, 1000)
-    const admin = Number(env.ADMIN_CHAT)
-    if (o.data.file_id) await tgCall(env, 'sendDocument', { chat_id: admin, document: o.data.file_id, caption: cap }).catch(() => {})
-    else {
-      const name = `${o.data.title.replace(/[^\p{L}\p{N} ]/gu, '').trim().replace(/ +/g, '_') || 'Rosi'}.pdf`
-      await sendPdfDoc(env, admin, pdf, name, cap).catch(() => {})
+    let fid = o.data.file_id || ''
+    for (const chat of owners) {
+      try {
+        if (fid) await tgCall(env, 'sendDocument', { chat_id: chat, document: fid, caption: cap, reply_markup: adminKb(o) })
+        else fid = await sendPdfDoc(env, chat, pdf, name, cap, undefined, adminKb(o))
+      } catch (e) { console.log('owner send', chat, String(e)) }
+      used++
     }
+    o.data.file_id = fid
     o.data.admin_sent = true
-    used++
   }
   return used
 }
@@ -238,7 +270,7 @@ export async function tick(env: Env) {
 }
 
 export async function resend(env: Env, o: Order) {
-  if (!o.chat || !o.data.file_id) return false
+  if (!o.chat || !o.data.file_id || o.data.format === 'print') return false
   const r = await tgCall(env, 'sendDocument', { chat_id: o.chat, document: o.data.file_id, caption: `📖 ${o.data.title}` })
   return r.ok
 }

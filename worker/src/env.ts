@@ -5,6 +5,6 @@ export interface Env {
   MODEL?: string // Higgsfield endpoint path, default marketing-studio/image/sunburst
   QUALITY?: string
   REQUIRE_TG?: string // '1' = only requests from inside Telegram may generate
-  ADMIN_CHAT?: string // Telegram chat that gets every print order (PDF + address)
+  ADMIN_CHAT?: string // Telegram chats (comma separated) that get every print order (PDF + address)
   DB: D1Database
 }

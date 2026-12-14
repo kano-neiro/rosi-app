@@ -29,14 +29,33 @@ export const appButton = (env: Env, text: string, start = '') =>
   ({ inline_keyboard: [[{ text, web_app: { url: env.SITE + (start ? `?startapp=${encodeURIComponent(start)}` : '') } }]] })
 
 /** Sends a PDF to the chat. Returns the Telegram file_id so it can be sent again later. */
-export async function sendPdfDoc(env: Env, chat: number, pdf: Blob, name: string, caption: string, button?: string) {
+export async function sendPdfDoc(env: Env, chat: number, pdf: Blob, name: string, caption: string, button?: string, markup?: unknown) {
   const fd = new FormData()
   fd.append('chat_id', String(chat))
   fd.append('caption', caption)
   if (button) fd.append('reply_markup', JSON.stringify(appButton(env, button, 'books')))
+  else if (markup) fd.append('reply_markup', JSON.stringify(markup))
   fd.append('document', new File([pdf], name, { type: 'application/pdf' }))
   const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendDocument`, { method: 'POST', body: fd })
   const j = (await r.json().catch(() => null)) as { ok?: boolean; result?: { document?: { file_id: string } } } | null
   if (!j?.ok) throw new Error('sendDocument failed')
   return j.result?.document?.file_id || ''
+}
+
+/** Telegram chats of the owners (ADMIN_CHAT, comma separated). */
+export const admins = (env: Env) => (env.ADMIN_CHAT || '').split(',').map((x) => Number(x.trim())).filter((x) => x > 0)
+
+/** The webhook must also bring button presses (the owners' order buttons). Checked once per worker start. */
+let hookChecked = false
+export async function ensureHook(env: Env) {
+  if (hookChecked || !env.BOT_TOKEN) return
+  hookChecked = true
+  const r = await tgCall(env, 'getWebhookInfo', {}).then((x) => x.json() as Promise<{ result?: { url?: string; allowed_updates?: string[] } }>).catch(() => null)
+  const info = r?.result
+  if (!info?.url) return
+  const allowed = info.allowed_updates || []
+  if (allowed.length && !allowed.includes('callback_query')) {
+    const secret = [...(await hmac(new TextEncoder().encode('hook'), env.BOT_TOKEN))].slice(0, 16).map((x) => x.toString(16).padStart(2, '0')).join('')
+    await tgCall(env, 'setWebhook', { url: info.url, secret_token: secret, allowed_updates: ['message', 'callback_query'] }).catch(() => {})
+  }
 }

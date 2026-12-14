@@ -5,7 +5,7 @@ import type { Lang } from './i18n'
 import { declineName, validName } from './declension'
 import type { NameForms } from './declension'
 import {
-  BUNDLE_PRICE, CITIES, DELIVERY, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, SHEET_PAGES, WAIT_MEDIA, minPrice, previewPages, bookPages, coverStyle,
+  BUNDLE_PRICE, CITIES, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, SHEET_PAGES, WAIT_MEDIA, minPrice, previewPages, bookPages, coverStyle,
   SOON,
 } from './data'
 import type { Age, Format, Gender, Product } from './data'
@@ -81,7 +81,7 @@ function fromServer(so: ServerOrder): Book {
   return {
     id: so.id.slice(0, 8), serverId: so.id, product, gender, age: '34',
     forms: { ...declineName(so.nom || ''), nom: so.nom || '' } as NameForms,
-    format: 'print', status: ready ? 'accepted' : 'drawing', cover: pageSrc(so.pages[0]?.src || ''), created: so.created,
+    format: so.format === 'pdf' ? 'pdf' : 'print', status: ready ? (so.format === 'pdf' ? 'pdf' : so.stage || 'accepted') : 'drawing', cover: pageSrc(so.pages[0]?.src || ''), created: so.created,
     pages: so.pages.map((p) => pageSrc(p.src)), done: so.done, total: so.total, pdf: so.pdf, ready, failed: so.status === 'failed',
   }
 }
@@ -91,7 +91,8 @@ const DEBUG = typeof location !== 'undefined' && /[?&]debug\b/.test(location.sea
 const orderTotal = (s: State) => {
   const prod = s.product || 'ertegi'
   if (s.format !== 'print') return PRICES[prod].pdf || 0
-  return (s.bundle ? BUNDLE_PRICE : PRICES[prod].print || 0) + DELIVERY.price
+  // delivery is paid separately: the owners count it by city and write in the chat
+  return s.bundle ? BUNDLE_PRICE : PRICES[prod].print || 0
 }
 const fmt = (n: number) => n.toLocaleString('ru-RU').replace(/,/g, ' ')
 
@@ -248,7 +249,7 @@ export default function App() {
         if (!so) return b
         const ready = so.status === 'ready'
         if (ready && !b.ready) readyNow = true
-        return { ...b, done: so.done, total: so.total, pdf: so.pdf, ready, failed: so.status === 'failed', status: ready ? (b.format === 'print' ? (b.status === 'drawing' ? 'accepted' : b.status) : 'pdf') : b.status } as Book
+        return { ...b, done: so.done, total: so.total, pdf: so.pdf, ready, failed: so.status === 'failed', status: ready ? (b.format === 'print' ? so.stage || (b.status === 'drawing' ? 'accepted' : b.status) : 'pdf') : b.status } as Book
       })
       // books made on another phone or before an update
       const extra: Book[] = books.filter((so) => !known.has(so.id)).map((so) => fromServer(so))
@@ -426,8 +427,8 @@ export default function App() {
   if (s.screen === 'delivery') {
     const d = s.delivery
     const setD = (p: Partial<State['delivery']>) => up({ delivery: { ...d, ...p } })
-    const cityBad = d.city === '__other'
-    const ok = d.name.trim() && d.phone.trim().length >= 10 && d.city && !cityBad && d.addr.trim().length > 4
+    const isOther = d.city === '__other' || (!!d.city && !CITIES.includes(d.city))
+    const ok = d.name.trim() && d.phone.replace(/\D/g, '').length >= 10 && d.city && d.city !== '__other' && d.city.trim().length > 1 && d.addr.trim().length > 4
     body = (
       <>
         <Razia text={t('d.razia')} />
@@ -437,22 +438,22 @@ export default function App() {
           <label>{t('d.phone')}
             <div className="row">
               <input inputMode="tel" value={d.phone} onChange={(e) => setD({ phone: e.target.value })} placeholder="+7 ___ ___ __ __" />
-              <button className="share" onClick={() => { haptic.tap(); const tgx = tg(); if (tgx?.requestContact) tgx.requestContact(() => {}); else setD({ phone: '+7 777 123 45 67' }) }}>
+              <button className="share" onClick={() => { haptic.tap(); const tgx = tg(); if (tgx?.requestContact) tgx.requestContact((ok: boolean, res?: { responseUnsafe?: { contact?: { phone_number?: string } } }) => { const ph = ok ? res?.responseUnsafe?.contact?.phone_number : ''; if (ph) setD({ phone: '+' + ph.replace(/^\+/, '') }) }) }}>
                 <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" /></svg>{t('d.share')}
               </button>
             </div>
           </label>
           <label>{t('d.city')}
-            <select value={d.city} onChange={(e) => setD({ city: e.target.value })}>
+            <select value={isOther ? '__other' : d.city} onChange={(e) => setD({ city: e.target.value })}>
               <option value="" disabled>—</option>
               {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
               <option value="__other">{t('d.otherCity')}</option>
             </select>
           </label>
-          {cityBad && <div className="err">{t('d.e.city')}</div>}
+          {isOther && <label>{t('d.cityName')}<input value={d.city === '__other' ? '' : d.city} onChange={(e) => setD({ city: e.target.value || '__other' })} placeholder={t('d.cityName.ph')} /></label>}
           <label>{t('d.addr')}<input value={d.addr} onChange={(e) => setD({ addr: e.target.value })} placeholder={t('d.addr.ph')} /></label>
           <label>{t('d.note')}<input value={d.note} onChange={(e) => setD({ note: e.target.value })} /></label>
-          <div className="info">{t('d.info', { price: fmt(DELIVERY.price), days: DELIVERY.days })}</div>
+          <div className="info">{t('d.info')}</div>
         </div>
       </>
     )
@@ -1033,7 +1034,7 @@ function Payment({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
         </div>
         <div className="sum-price">{fmt(price)} ₸</div>
       </div>
-      {isPrint && <div className="sum-row fade-up"><span>{t('pay.delivery')} · {s.delivery.city}</span><span>{fmt(DELIVERY.price)} ₸</span></div>}
+      {isPrint && <div className="sum-row fade-up"><span>{t('pay.delivery')} · {s.delivery.city}</span><span>{t('pay.deliveryLater')}</span></div>}
       <div className="sum-row total fade-up"><span>{t('pay.total')}</span><span>{fmt(total)} ₸</span></div>
       <div className="small center">{t('pay.method')}</div>
     </>
@@ -1076,13 +1077,13 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
                 {b.serverId && !b.ready && !b.failed && (
                   <div className="bk-progress">
                     <div className="bar"><i style={{ width: `${Math.max(8, ((b.done || 0) / (b.total || 1)) * 100)}%` }} /></div>
-                    <div className="small">{t('b.pages', { n: b.done || 0, total: b.total || b.pages?.length || 0 })} · {t('b.wait')}</div>
+                    <div className="small">{t('b.pages', { n: b.done || 0, total: b.total || b.pages?.length || 0 })} · {t(b.format === 'print' ? 'b.waitPrint' : 'b.wait')}</div>
                   </div>
                 )}
                 {b.failed && <div className="small err">{t('b.failed')}</div>}
                 <div className="bk-act">
                   {b.pages && (b.ready || !b.serverId) && <button onClick={() => setView(b)}>{t('b.view')}</button>}
-                  {b.pages && b.ready && <PdfBtn t={t} b={b} showToast={showToast} />}
+                  {b.pages && b.ready && b.format !== 'print' && <PdfBtn t={t} b={b} showToast={showToast} />}
                   {!b.pages && b.status === 'pdf' && <button onClick={() => showToast('PDF → Telegram')}>{t('b.download')}</button>}
                   <button className="ghost danger" onClick={() => setDel(b.id)}>{t('b.delete')}</button>
                 </div>

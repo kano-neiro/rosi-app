@@ -20,6 +20,7 @@ export type ServerOrder = {
   id: string; kind: 'preview' | 'book'; status: 'drawing' | 'sending' | 'ready' | 'failed'; created: number
   product: string; gender: string; title: string; nom: string
   pages: ServerPage[]; done: number; total: number; pdf: boolean; err?: string
+  format?: 'pdf' | 'print'; stage?: 'accepted' | 'printing' | 'shipping' | 'delivered'
 }
 
 export async function createOrder(fd: FormData): Promise<ServerOrder> {
