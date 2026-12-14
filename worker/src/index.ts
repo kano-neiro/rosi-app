@@ -85,7 +85,8 @@ async function createOrder(req: Request, env: Env, me: Me) {
   const f = await req.formData()
   const kind = str(f, 'kind') as Kind
   if (kind !== 'preview' && kind !== 'book') return json(req, { error: 'kind' }, 400)
-  const admin = !!me.chat && (await admins(env)).includes(me.chat)
+  // only the developer account (ADMIN_CHAT) skips the one-preview limit; other owners are like customers
+  const admin = !!me.chat && (env.ADMIN_CHAT || '').split(',').map((x) => x.trim()).includes(String(me.chat))
   if (kind === 'preview') {
     const product = str(f, 'product', 20)
     if (!FREE_PREVIEW.includes(product)) return json(req, { error: 'product' }, 400)
