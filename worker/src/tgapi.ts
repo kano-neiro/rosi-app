@@ -43,7 +43,15 @@ export async function sendPdfDoc(env: Env, chat: number, pdf: Blob, name: string
 }
 
 /** Telegram chats of the owners (ADMIN_CHAT, comma separated). */
-export const admins = (env: Env) => (env.ADMIN_CHAT || '').split(',').map((x) => Number(x.trim())).filter((x) => x > 0)
+/** Owners from ADMIN_CHAT plus those added by phone in the admins table (they confirm with /admin). */
+export async function admins(env: Env) {
+  const fixed = (env.ADMIN_CHAT || '').split(',').map((x) => Number(x.trim())).filter((x) => x > 0)
+  const r = await env.DB.prepare('SELECT chat FROM admins WHERE chat IS NOT NULL').all<{ chat: number }>().catch(() => null)
+  return [...new Set([...fixed, ...(r?.results || []).map((x) => Number(x.chat))])]
+}
+
+/** Pickup point in Almaty (free). */
+export const PICKUP = { kk: 'Алматы, Әуезов ауданы, 1 шағынаудан, 75 үй', ru: 'Алматы, Ауэзовский район, 1 мкр, дом 75' }
 
 /** The webhook must also bring button presses (the owners' order buttons). Checked once per worker start. */
 let hookChecked = false

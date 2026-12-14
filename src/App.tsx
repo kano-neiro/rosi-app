@@ -36,7 +36,7 @@ type State = {
   name: string; formsOverride: Partial<NameForms> | null
   photo: string | null; extras: string[]; consent: boolean
   redos: number; format: Format | null; bundle: boolean
-  delivery: { name: string; phone: string; city: string; addr: string; note: string }
+  delivery: { name: string; phone: string; city: string; addr: string; note: string; method?: 'courier' | 'pickup' }
   books: Book[]; source: string
   gen: Record<string, string>
   photoOk?: boolean
@@ -428,11 +428,19 @@ export default function App() {
     const d = s.delivery
     const setD = (p: Partial<State['delivery']>) => up({ delivery: { ...d, ...p } })
     const isOther = d.city === '__other' || (!!d.city && !CITIES.includes(d.city))
-    const ok = d.name.trim() && d.phone.replace(/\D/g, '').length >= 10 && d.city && d.city !== '__other' && d.city.trim().length > 1 && d.addr.trim().length > 4
+    const pickup = d.method === 'pickup'
+    const ok = d.name.trim() && d.phone.replace(/\D/g, '').length >= 10 && (pickup || (d.city && d.city !== '__other' && d.city.trim().length > 1 && d.addr.trim().length > 4))
     body = (
       <>
         <Razia text={t('d.razia')} />
         <h1 className="fade-up">{t('d.title')}</h1>
+        <div className="dmethod fade-up">
+          {(['courier', 'pickup'] as const).map((m) => (
+            <button key={m} className={(d.method || 'courier') === m ? 'sel' : ''} onClick={() => { haptic.select(); setD({ method: m }) }}>
+              <b>{t(`d.m.${m}`)}</b><span>{t(`d.m.${m}.sub`)}</span>
+            </button>
+          ))}
+        </div>
         <div className="form fade-up">
           <label>{t('d.name')}<input value={d.name} onChange={(e) => setD({ name: e.target.value })} placeholder={tg()?.initDataUnsafe?.user?.first_name || 'Айгүл'} /></label>
           <label>{t('d.phone')}
@@ -443,6 +451,7 @@ export default function App() {
               </button>
             </div>
           </label>
+          {pickup ? <div className="info">{t('d.pickupInfo')}</div> : (<>
           <label>{t('d.city')}
             <select value={isOther ? '__other' : d.city} onChange={(e) => setD({ city: e.target.value })}>
               <option value="" disabled>—</option>
@@ -454,6 +463,7 @@ export default function App() {
           <label>{t('d.addr')}<input value={d.addr} onChange={(e) => setD({ addr: e.target.value })} placeholder={t('d.addr.ph')} /></label>
           <label>{t('d.note')}<input value={d.note} onChange={(e) => setD({ note: e.target.value })} /></label>
           <div className="info">{t('d.info')}</div>
+          </>)}
         </div>
       </>
     )
@@ -1034,7 +1044,9 @@ function Payment({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
         </div>
         <div className="sum-price">{fmt(price)} ₸</div>
       </div>
-      {isPrint && <div className="sum-row fade-up"><span>{t('pay.delivery')} · {s.delivery.city}</span><span>{t('pay.deliveryLater')}</span></div>}
+      {isPrint && (s.delivery.method === 'pickup'
+        ? <div className="sum-row fade-up"><span>{t('d.m.pickup')}</span><span>{t('pay.free')}</span></div>
+        : <div className="sum-row fade-up"><span>{t('pay.delivery')} · {s.delivery.city}</span><span>{t('pay.deliveryLater')}</span></div>)}
       <div className="sum-row total fade-up"><span>{t('pay.total')}</span><span>{fmt(total)} ₸</span></div>
       <div className="small center">{t('pay.method')}</div>
     </>

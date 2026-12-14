@@ -8,7 +8,7 @@ import { MASKS } from './masks'
 import { buildPdf, jpeg, png } from './pdf'
 import type { Placement, PdfImage } from './pdf'
 import { appButton, sendPdfDoc, tgCall } from './tgapi'
-import { admins } from './tgapi'
+import { admins, PICKUP } from './tgapi'
 
 export type Kind = 'preview' | 'book'
 export type Status = 'drawing' | 'sending' | 'ready' | 'failed'
@@ -54,18 +54,24 @@ export type Stage = 'accepted' | 'printing' | 'shipping' | 'delivered'
 export const STAGES: Stage[] = ['printing', 'shipping', 'delivered']
 
 /** Buttons under a print order in the owners' chat: each one tells the customer. */
-export const adminKb = (o: Order) => ({
-  inline_keyboard: [
-    [{ text: '🖨 Отдали в типографию', callback_data: `st:printing:${o.id}` }],
-    [{ text: '📦 Книга готова, доставка', callback_data: `st:shipping:${o.id}` }],
-    [{ text: '✅ Доставлено', callback_data: `st:delivered:${o.id}` }],
-  ],
-})
+export const adminKb = (o: Order) => {
+  const pickup = (o.data.delivery as { method?: string } | undefined)?.method === 'pickup'
+  return {
+    inline_keyboard: [
+      [{ text: '🖨 Отдали в типографию', callback_data: `st:printing:${o.id}` }],
+      [{ text: pickup ? '📦 Готова, можно забирать' : '📦 Книга готова, доставка', callback_data: `st:shipping:${o.id}` }],
+      [{ text: pickup ? '✅ Клиент забрал' : '✅ Доставлено', callback_data: `st:delivered:${o.id}` }],
+    ],
+  }
+}
 
 /** What the customer gets when the owners move a print order. */
 export function stageText(o: Order, st: Stage) {
   const t = o.data.title
   if (st === 'printing') return L(o, `🖨 «${t}» баспаға жіберілді. Кітап 1–2 күнде дайын болады.`, `🖨 «${t}» отдали в типографию. Книга будет готова через 1–2 дня.`)
+  const pickup = (o.data.delivery as { method?: string } | undefined)?.method === 'pickup'
+  if (st === 'shipping' && pickup) return L(o, `📦 «${t}» басылып шықты! Алып кетуге болады: ${PICKUP.kk}. Келер алдында осы чатқа жазыңыз.`, `📦 «${t}» напечатана! Можно забрать: ${PICKUP.ru}. Перед приездом напишите в этот чат.`)
+  if (st === 'delivered' && pickup) return L(o, `✅ «${t}» қолыңызға тиді. Рахмет! Пікіріңізді жазсаңыз, қатты қуанамыз 🌸`, `✅ «${t}» у вас. Спасибо! Будем рады вашему отзыву 🌸`)
   if (st === 'shipping') return L(o, `📦 «${t}» басылып шықты! Жеткізу құнын есептеп, осы чатқа жазамыз.`, `📦 «${t}» напечатана! Посчитаем стоимость доставки и напишем в этот чат.`)
   if (st === 'delivered') return L(o, `✅ «${t}» жеткізілді. Рахмет! Пікіріңізді жазсаңыз, қатты қуанамыз 🌸`, `✅ «${t}» доставлена. Спасибо! Будем рады вашему отзыву 🌸`)
   return ''
@@ -228,17 +234,17 @@ async function deliver(env: Env, o: Order): Promise<number> {
     return used
   }
   // a printed book: only the owners get the PDF, with the address and buttons that tell the customer
-  const owners = admins(env)
+  const owners = await admins(env)
   if (owners.length && env.BOT_TOKEN && !o.data.admin_sent) {
     const d = (o.data.delivery || {}) as Record<string, string | number | boolean>
     const u = (o.data.delivery as { tg?: { username?: string; first_name?: string } } | undefined)?.tg
     const cap = [
       `🖨 Заказ на печать: «${o.data.title}»${d.bundle ? ' (комплект)' : ''}`,
       `Получатель: ${d.name || '-'} · Тел: ${d.phone || '-'}`,
-      `Город: ${d.city || '-'} · Адрес: ${d.addr || '-'}`,
+      d.method === 'pickup' ? '🏠 САМОВЫВОЗ (Алматы, Ауэзовский р-н, 1 мкр, 75)' : `Доставка: ${d.city || '-'} · Адрес: ${d.addr || '-'}`,
       d.note ? `Комментарий: ${d.note}` : '',
       u?.username ? `Telegram: @${u.username}` : u?.first_name ? `Telegram: ${u.first_name}` : '',
-      `Оплачено за книгу: ${d.total || '-'} ₸. Доставку посчитать и написать клиенту.`,
+      d.method === 'pickup' ? `Оплачено: ${d.total || '-'} ₸.` : `Оплачено за книгу: ${d.total || '-'} ₸. Доставку посчитать и написать клиенту.`,
       `Заказ ${o.id.slice(0, 8)}`,
     ].filter(Boolean).join('\n').slice(0, 1000)
     let fid = o.data.file_id || ''

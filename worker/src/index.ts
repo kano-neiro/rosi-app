@@ -16,7 +16,7 @@
 // Who is who: a Telegram user (checked initData) or, outside Telegram, a random client id.
 import type { Env } from './env'
 import { MAX_PHOTO, PAGES, status, submit, uploadPhoto } from './hf'
-import { admins, appButton, ensureHook, hmac, tgCall, validInitData } from './tgapi'
+import { admins, appButton, ensureHook, hmac, PICKUP, tgCall, validInitData } from './tgapi'
 import { advance, countToday, getOrder, listOrders, publicOrder, putAsset, resend, saveOrder, stageText, startPages, tick } from './orders'
 import type { Kind, Order, Stage } from './orders'
 
@@ -85,7 +85,7 @@ async function createOrder(req: Request, env: Env, me: Me) {
   const f = await req.formData()
   const kind = str(f, 'kind') as Kind
   if (kind !== 'preview' && kind !== 'book') return json(req, { error: 'kind' }, 400)
-  const admin = !!me.chat && admins(env).includes(me.chat)
+  const admin = !!me.chat && (await admins(env)).includes(me.chat)
   if (kind === 'preview') {
     const product = str(f, 'product', 20)
     if (!FREE_PREVIEW.includes(product)) return json(req, { error: 'product' }, 400)
@@ -141,8 +141,11 @@ async function createOrder(req: Request, env: Env, me: Me) {
   await saveOrder(env, o)
   if (kind === 'preview') await env.DB.prepare('INSERT OR REPLACE INTO previews (uid, product, order_id, at) VALUES (?, ?, ?, ?)').bind(me.uid, o.data.product, o.id, Date.now()).run()
   if (kind === 'book' && o.chat && env.BOT_TOKEN && o.data.format === 'print') {
-    const kk = `✅ Тапсырыс қабылданды: «${o.data.title}».\nКітапты баспаға дайындап жатырмыз, ол 1–2 күнде басылады.\nЖеткізу ақысы бөлек: қалаңызға қарай есептеп, осы чатқа жазамыз.`
-    const ru = `✅ Заказ принят: «${o.data.title}».\nГотовим книгу к печати, её напечатают за 1–2 дня.\nДоставка оплачивается отдельно: посчитаем по вашему городу и напишем в этот чат.`
+    const pickup = (o.data.delivery as { method?: string } | undefined)?.method === 'pickup'
+    const kk = `✅ Тапсырыс қабылданды: «${o.data.title}».\nКітапты баспаға дайындап жатырмыз, ол 1–2 күнде басылады.\n` +
+      (pickup ? `Дайын болғанда осы чатқа жазамыз, тегін алып кетесіз: ${PICKUP.kk}.` : 'Жеткізу ақысы бөлек: қалаңызға қарай есептеп, осы чатқа жазамыз.')
+    const ru = `✅ Заказ принят: «${o.data.title}».\nГотовим книгу к печати, её напечатают за 1–2 дня.\n` +
+      (pickup ? `Когда будет готова, напишем в этот чат. Забрать бесплатно: ${PICKUP.ru}.` : 'Доставка оплачивается отдельно: посчитаем по вашему городу и напишем в этот чат.')
     await tgCall(env, 'sendMessage', { chat_id: o.chat, text: o.data.lang === 'ru' ? ru : kk, reply_markup: appButton(env, o.data.lang === 'ru' ? 'Мои книги' : 'Менің кітаптарым', 'books') }).catch(() => {})
   } else if (kind === 'book' && o.chat && env.BOT_TOKEN) {
     const kk = `⏳ «${o.data.title}» жасалып жатыр.\nШамамен 3–5 минут. Қосымшаны жаба беріңіз: кітап дайын болғанда PDF осы чатқа келеді.`
@@ -166,7 +169,7 @@ export default {
         const want = [...(await hmac(new TextEncoder().encode('hook'), env.BOT_TOKEN))].slice(0, 16).map((x) => x.toString(16).padStart(2, '0')).join('')
         if (req.headers.get('X-Telegram-Bot-Api-Secret-Token') !== want) return new Response('no', { status: 403 })
         const upd = (await req.json()) as {
-          message?: { chat: { id: number }; text?: string; from?: TgUser }
+          message?: { chat: { id: number }; text?: string; from?: TgUser; contact?: { phone_number: string; user_id?: number } }
           callback_query?: { id: string; from: { id: number }; data?: string }
         }
         const cb = upd.callback_query
@@ -174,7 +177,7 @@ export default {
           // an owner moved a print order: tell the customer
           const m = (cb.data || '').match(/^st:(printing|shipping|delivered):([0-9a-f-]{36})$/)
           let note = 'Нет доступа'
-          if (m && admins(env).includes(cb.from.id)) {
+          if (m && (await admins(env)).includes(cb.from.id)) {
             const o = await getOrder(env, m[2])
             const st = m[1] as Stage
             if (!o) note = 'Заказ не найден'
@@ -192,6 +195,20 @@ export default {
         const msg = upd.message
         if (msg) await env.DB.prepare('INSERT INTO bot_msgs (chat, name, username, text, at) VALUES (?, ?, ?, ?, ?)')
           .bind(msg.chat.id, msg.from?.first_name || null, msg.from?.username || null, (msg.text || '').slice(0, 200), Date.now()).run().catch(() => {})
+        // an owner confirms their phone: /admin, then the "share phone" button
+        if (msg?.text?.startsWith('/admin')) {
+          await tgCall(env, 'sendMessage', { chat_id: msg.chat.id, text: 'Нажмите кнопку ниже, чтобы подтвердить номер.',
+            reply_markup: { keyboard: [[{ text: '📱 Отправить номер', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true } })
+          return new Response('ok')
+        }
+        if (msg?.contact) {
+          const phone = msg.contact.phone_number.replace(/\D/g, '')
+          const mine = msg.contact.user_id === msg.from?.id
+          const row = mine ? await env.DB.prepare('SELECT name FROM admins WHERE phone = ?').bind(phone).first<{ name: string }>() : null
+          if (row) await env.DB.prepare('UPDATE admins SET chat = ? WHERE phone = ?').bind(msg.chat.id, phone).run()
+          await tgCall(env, 'sendMessage', { chat_id: msg.chat.id, text: row ? `Готово, ${row.name}! Теперь заказы на печать будут приходить сюда.` : 'Спасибо!', reply_markup: { remove_keyboard: true } })
+          return new Response('ok')
+        }
         if (msg?.text?.startsWith('/start')) {
           const ref = msg.text.split(' ')[1] || ''
           await saveUser(env, msg.chat.id, { ...msg.from, allows_write_to_pm: true }, ref || 'start')
