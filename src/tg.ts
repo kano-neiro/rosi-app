@@ -8,6 +8,7 @@ type TG = {
   initDataUnsafe?: { user?: { first_name?: string }; start_param?: string }
   setHeaderColor?: (c: string) => void
   setBackgroundColor?: (c: string) => void
+  openLink?: (url: string) => void
   requestContact?: (cb: (ok: boolean, res?: { responseUnsafe?: { contact?: { phone_number?: string } } }) => void) => void
 }
 

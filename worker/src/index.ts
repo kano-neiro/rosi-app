@@ -17,7 +17,8 @@
 import type { Env } from './env'
 import { MAX_PHOTO, PAGES, status, submit, uploadPhoto } from './hf'
 import { admins, appButton, ensureHook, hmac, PICKUP, tgCall, validInitData } from './tgapi'
-import { advance, countToday, getOrder, listOrders, publicOrder, putAsset, resend, saveOrder, stageText, startPages, tick } from './orders'
+import { advance, countToday, getOrder, listOrders, ordersByCheckout, publicOrder, putAsset, resend, saveOrder, stageText, startPaid, startPages, tick } from './orders'
+import { amountFor, checkoutPaid, createCheckout, payEnabled, validHook } from './pay'
 import type { Kind, Order, Stage } from './orders'
 
 const ORIGINS = ['https://kano-neiro.github.io']
@@ -110,11 +111,13 @@ async function createOrder(req: Request, env: Env, me: Me) {
     if (!(file instanceof File) || !PHOTO_TYPES.includes(file.type) || file.size > MAX_PHOTO || file.size < 5000) return json(req, { error: 'photo' }, 400)
     photo = await uploadPhoto(env, file)
   }
-  const pages = await startPages(env, srcs, photo, reuse)
-  if (pages.every((p) => p.face && !p.job && p.state === 'wait')) return json(req, { error: 'upstream' }, 502)
+  // a book is drawn only after payment (the app sends pay=2 and then calls /pay)
+  const deferred = kind === 'book' && (str(f, 'pay', 4) === '2' || payEnabled(env))
+  const pages = await startPages(env, srcs, photo, reuse, !deferred)
+  if (!deferred && pages.every((p) => p.face && !p.job && p.state === 'wait')) return json(req, { error: 'upstream' }, 502)
 
   const o: Order = {
-    id: crypto.randomUUID(), uid: me.uid, chat: me.chat, kind, status: 'drawing', created: Date.now(), updated: Date.now(),
+    id: crypto.randomUUID(), uid: me.uid, chat: me.chat, kind, status: deferred ? 'unpaid' : 'drawing', created: Date.now(), updated: Date.now(),
     data: {
       product: str(f, 'product', 20), gender: str(f, 'gender', 10), title: str(f, 'title', 80), nom: str(f, 'nom', 40),
       lang: str(f, 'lang', 4) === 'ru' ? 'ru' : 'kk', photo, pages, from: from || undefined, seen: Date.now(),
@@ -141,6 +144,7 @@ async function createOrder(req: Request, env: Env, me: Me) {
   }
   await saveOrder(env, o)
   if (kind === 'preview') await env.DB.prepare('INSERT OR REPLACE INTO previews (uid, product, order_id, at) VALUES (?, ?, ?, ?)').bind(me.uid, o.data.product, o.id, Date.now()).run()
+  if (deferred) return json(req, { order: publicOrder(o) })
   if (kind === 'book' && o.chat && env.BOT_TOKEN && o.data.format === 'print') {
     const pickup = (o.data.delivery as { method?: string } | undefined)?.method === 'pickup'
     const kk = `✅ Тапсырыс қабылданды: «${o.data.title}».\nКітапты баспаға дайындап жатырмыз, ол 1–2 күнде басылады.\n` +
@@ -222,6 +226,41 @@ export default {
         return new Response('ok')
       }
 
+      // ---- payment ----
+      if (url.pathname === '/pay' && req.method === 'POST') {
+        if (!cors(req)['Access-Control-Allow-Origin']) return json(req, { error: 'origin' }, 403)
+        const me = await who(req, env)
+        if (!me) return json(req, { error: 'who' }, 401)
+        const ids = (((await req.json().catch(() => ({}))) as { orders?: unknown }).orders || []) as string[]
+        if (!Array.isArray(ids) || !ids.length || ids.length > 2 || !ids.every((x) => typeof x === 'string' && UUID.test(x))) return json(req, { error: 'orders' }, 400)
+        const list = (await Promise.all(ids.map((id) => getOrder(env, id)))).filter((o): o is Order => !!o && o.uid === me.uid && o.kind === 'book')
+        if (list.length !== ids.length) return json(req, { error: 'not_found' }, 404)
+        if (list.every((o) => o.status !== 'unpaid')) return json(req, { paid: true })
+        const amount = amountFor(list)
+        if (!amount) return json(req, { error: 'price' }, 400)
+        if (!payEnabled(env)) {
+          // test mode: no payment provider yet
+          for (const o of list) await startPaid(env, o, 'test')
+          return json(req, { paid: true, test: true })
+        }
+        const first = list[0]
+        if (first.data.checkout && first.data.pay_url && first.data.amount === amount) return json(req, { url: first.data.pay_url, amount })
+        const co = await createCheckout(env, list, amount)
+        for (const o of list) { o.data.checkout = co.id; o.data.pay_url = co.url; o.data.amount = amount; await saveOrder(env, o) }
+        return json(req, { url: co.url, amount })
+      }
+      if (url.pathname === '/aitole-hook' && req.method === 'POST') {
+        const raw = await req.text()
+        if (!(await validHook(env, req, raw))) return new Response('bad signature', { status: 401 })
+        const ev = JSON.parse(raw) as { type?: string; data?: { id?: string; checkout_id?: string | null; status?: string } }
+        const type = ev.type || req.headers.get('X-Webhook-Event') || ''
+        const co = ev.data?.checkout_id || (type.startsWith('checkout.') ? ev.data?.id : null)
+        if (co && (type === 'checkout.paid' || type === 'payment.paid')) {
+          for (const o of await ordersByCheckout(env, co)) await startPaid(env, o, 'webhook')
+        }
+        return new Response('ok')
+      }
+
       // ---- orders ----
       if (url.pathname === '/order' && req.method === 'POST') {
         if (!cors(req)['Access-Control-Allow-Origin']) return json(req, { error: 'origin' }, 403)
@@ -243,6 +282,16 @@ export default {
         if (!me || !o || o.uid !== me.uid) return json(req, { error: 'not_found' }, 404)
         if (om[2] && req.method === 'POST') return json(req, { ok: await resend(env, o) })
         o.data.seen = Date.now()
+        if (o.status === 'unpaid' && o.data.checkout && payEnabled(env) && Date.now() - (o.data.pay_checked || 0) > 4000) {
+          // the customer is back from Kaspi: ask Aitole if the checkout is paid
+          o.data.pay_checked = Date.now()
+          await saveOrder(env, o)
+          if (await checkoutPaid(env, o.data.checkout)) {
+            for (const x of await ordersByCheckout(env, o.data.checkout)) await startPaid(env, x, 'check')
+            return json(req, { order: publicOrder((await getOrder(env, o.id)) || o) })
+          }
+          return json(req, { order: publicOrder(o) })
+        }
         if (o.status === 'drawing' && Date.now() - o.updated > 3000) await advance(env, o, 20)
         else if (o.status === 'drawing') await saveOrder(env, o)
         return json(req, { order: publicOrder(o) })

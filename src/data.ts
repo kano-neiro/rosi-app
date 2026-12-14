@@ -6,15 +6,9 @@ export type Format = 'pdf' | 'print'
 
 const m = (f: string) => `./m/${f}`
 
-// Цены (тг). Источник: финансовая модель заявки. В проде хранятся в админке.
-// PDF или печатная книга. Цены PDF пока предварительные. В проде всё хранится в админке.
-export const PRICES: Record<Product, { pdf?: number; print?: number }> = {
-  ertegi: { pdf: 1490, print: 2950 },
-  boyamaq: { pdf: 990, print: 1990 },
-  damu: { pdf: 490 },
-}
-// Комплект «ертегі + боямақ» с фирменным карандашом в подарок (карандаш только в комплекте)
-export const BUNDLE_PRICE = 4940
+// Цены (тг) лежат в prices.ts: их же берёт сервер, когда выставляет счёт.
+import { PRICES, BUNDLE_PRICE } from './prices'
+export { PRICES, BUNDLE_PRICE }
 export const minPrice = (p: Product) => Math.min(...Object.values(PRICES[p]).filter((x): x is number => typeof x === 'number'))
 // «Даму әлемі» ещё не готов (нет страниц книги): показываем карточку «скоро», без покупки
 export const SOON: Product[] = ['damu']

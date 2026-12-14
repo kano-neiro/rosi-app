@@ -6,5 +6,7 @@ export interface Env {
   QUALITY?: string
   REQUIRE_TG?: string // '1' = only requests from inside Telegram may generate
   ADMIN_CHAT?: string // Telegram chats (comma separated) that get every print order (PDF + address)
+  AITOLE_KEY?: string // Aitole API key (sk_live_… or sk_test_…); without it payments are in test mode
+  AITOLE_HOOK_SECRET?: string // Aitole webhook signing secret (optional: the server also checks the checkout itself)
   DB: D1Database
 }

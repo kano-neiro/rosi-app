@@ -16,6 +16,8 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       HIGGSFIELD_KEY: ${{ secrets.HIGGSFIELD_KEY }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      AITOLE_KEY: ${{ secrets.AITOLE_KEY }}
+      AITOLE_HOOK_SECRET: ${{ secrets.AITOLE_HOOK_SECRET }}
     steps:
       - uses: actions/checkout@v4
       - name: Check secrets
@@ -40,3 +42,11 @@ jobs:
         if: steps.chk.outputs.ok == '1' && env.TELEGRAM_BOT_TOKEN != ''
         working-directory: worker
         run: printf '%s' "$TELEGRAM_BOT_TOKEN" | npx --yes wrangler@4 secret put BOT_TOKEN
+      - name: Set Aitole key
+        if: steps.chk.outputs.ok == '1' && env.AITOLE_KEY != ''
+        working-directory: worker
+        run: printf '%s' "$AITOLE_KEY" | npx --yes wrangler@4 secret put AITOLE_KEY
+      - name: Set Aitole webhook secret
+        if: steps.chk.outputs.ok == '1' && env.AITOLE_HOOK_SECRET != ''
+        working-directory: worker
+        run: printf '%s' "$AITOLE_HOOK_SECRET" | npx --yes wrangler@4 secret put AITOLE_HOOK_SECRET

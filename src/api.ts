@@ -17,7 +17,7 @@ const headers = () => ({ 'X-Tg-Init-Data': tg()?.initData || '', 'X-Client-Id': 
 
 export type ServerPage = { src: string; job?: string; state: 'none' | 'wait' | 'done' | 'fail' }
 export type ServerOrder = {
-  id: string; kind: 'preview' | 'book'; status: 'drawing' | 'sending' | 'ready' | 'failed'; created: number
+  id: string; kind: 'preview' | 'book'; status: 'unpaid' | 'drawing' | 'sending' | 'ready' | 'failed'; created: number
   product: string; gender: string; title: string; nom: string
   pages: ServerPage[]; done: number; total: number; pdf: boolean; err?: string
   format?: 'pdf' | 'print'; stage?: 'accepted' | 'printing' | 'shipping' | 'delivered'
@@ -71,4 +71,18 @@ export async function composeDone(o: ServerOrder, skip: Record<string, string> =
     out[src] = await compose(src, await r.blob())
   }))
   return out
+}
+
+/** Pays for book orders: test mode answers paid at once, otherwise gives the Kaspi payment page. */
+export async function payOrders(ids: string[]): Promise<{ paid?: boolean; url?: string; amount?: number }> {
+  const r = await fetch(API_BASE + '/pay', { method: 'POST', body: JSON.stringify({ orders: ids }), headers: { ...headers(), 'Content-Type': 'application/json' } }).catch(() => null)
+  if (!r) throw 'network'
+  if (!r.ok) throw 'failed'
+  return r.json()
+}
+
+export function openPay(url: string) {
+  const t = tg()
+  if (t?.openLink) t.openLink(url)
+  else window.open(url, '_blank')
 }

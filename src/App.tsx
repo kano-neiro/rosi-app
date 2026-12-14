@@ -13,16 +13,16 @@ import { haptic, startParam, tg } from './tg'
 import * as music from './music'
 import { canSwap, dataUrlToBlob, sendPdf as sendPdfToChat } from './gen'
 import type { SwapError } from './gen'
-import { composeDone, createOrder, fetchOrder, fetchOrders, pageSrc, resendPdf } from './api'
+import { composeDone, createOrder, fetchOrder, fetchOrders, openPay, pageSrc, payOrders, resendPdf } from './api'
 import type { ServerOrder } from './api'
 import { getPage, savePage, deleteBook } from './store'
 import { burnCover, makePdf, titleLayer } from './book'
 import { textPack, withText } from './texts'
 
-type Screen = 'welcome' | 'hero' | 'product' | 'age' | 'name' | 'photo' | 'waiting' | 'preview' | 'format' | 'delivery' | 'payment' | 'thanks' | 'books'
+type Screen = 'welcome' | 'hero' | 'product' | 'age' | 'name' | 'photo' | 'waiting' | 'preview' | 'format' | 'delivery' | 'payment' | 'paywait' | 'thanks' | 'books'
 type PhotoErr = 'noface' | 'many' | 'small' | 'dark' | 'side'
 type PhotoStatus = 'idle' | 'checking' | 'ok' | PhotoErr
-type BookStatus = 'drawing' | 'pdf' | 'accepted' | 'printing' | 'shipping' | 'delivered'
+type BookStatus = 'unpaid' | 'drawing' | 'pdf' | 'accepted' | 'printing' | 'shipping' | 'delivered'
 type Book = {
   id: string; product: Product; gender: Gender; age: Age; forms: NameForms; format: Format; status: BookStatus; cover: string; created: number
   pages?: string[]; ready?: boolean
@@ -42,6 +42,7 @@ type State = {
   photoOk?: boolean
   // the preview drawing on the server (survives closing the app)
   previewOrder?: string | null; previewFor?: string
+  pay?: { url: string; ids: string[]; amount?: number } | null
 }
 
 const KEY = 'rosi-proto-v1'
@@ -81,7 +82,7 @@ function fromServer(so: ServerOrder): Book {
   return {
     id: so.id.slice(0, 8), serverId: so.id, product, gender, age: '34',
     forms: { ...declineName(so.nom || ''), nom: so.nom || '' } as NameForms,
-    format: so.format === 'pdf' ? 'pdf' : 'print', status: ready ? (so.format === 'pdf' ? 'pdf' : so.stage || 'accepted') : 'drawing', cover: pageSrc(so.pages[0]?.src || ''), created: so.created,
+    format: so.format === 'pdf' ? 'pdf' : 'print', status: ready ? (so.format === 'pdf' ? 'pdf' : so.stage || 'accepted') : so.status === 'unpaid' ? 'unpaid' : 'drawing', cover: pageSrc(so.pages[0]?.src || ''), created: so.created,
     pages: so.pages.map((p) => pageSrc(p.src)), done: so.done, total: so.total, pdf: so.pdf, ready, failed: so.status === 'failed',
   }
 }
@@ -249,7 +250,7 @@ export default function App() {
         if (!so) return b
         const ready = so.status === 'ready'
         if (ready && !b.ready) readyNow = true
-        return { ...b, done: so.done, total: so.total, pdf: so.pdf, ready, failed: so.status === 'failed', status: ready ? (b.format === 'print' ? so.stage || (b.status === 'drawing' ? 'accepted' : b.status) : 'pdf') : b.status } as Book
+        return { ...b, done: so.done, total: so.total, pdf: so.pdf, ready, failed: so.status === 'failed', status: ready ? (b.format === 'print' ? so.stage || (b.status === 'drawing' ? 'accepted' : b.status) : 'pdf') : so.status === 'unpaid' ? 'unpaid' : b.status === 'unpaid' ? 'drawing' : b.status } as Book
       })
       // books made on another phone or before an update
       const extra: Book[] = books.filter((so) => !known.has(so.id)).map((so) => fromServer(so))
@@ -474,7 +475,7 @@ export default function App() {
   if (s.screen === 'payment') {
     body = <Payment t={t} s={s} forms={forms} />
     const total = orderTotal(s)
-    main = <PayBtn label={TEST_MODE ? t('pay.test') : t('pay.cta', { total: fmt(total) })} onPaid={async () => {
+    main = <PayBtn label={t('pay.cta', { total: fmt(total) })} onPaid={async () => {
       haptic.ok()
       const g = s.gender || 'girl', a = s.age || '34'
       const main = s.product || 'ertegi'
@@ -497,7 +498,7 @@ export default function App() {
           fd.append('kind', 'book'); fd.append('product', product); fd.append('gender', g)
           fd.append('pages', pages.map((x) => x.split('/').pop()).join(','))
           fd.append('title', title); fd.append('nom', forms.nom); fd.append('lang', s.lang)
-          fd.append('format', s.format || 'pdf')
+          fd.append('format', s.format || 'pdf'); fd.append('pay', '2')
           if (s.format === 'print') {
             fd.append('delivery', JSON.stringify({ ...s.delivery, bundle: s.bundle, total: orderTotal(s) }))
           }
@@ -521,8 +522,29 @@ export default function App() {
         }
         list.push(b)
       }
+      // pay for all the books of this order at once (a bundle is one payment)
+      const ids = list.map((b) => b.serverId).filter((x): x is string => !!x)
+      let pay: { paid?: boolean; url?: string; amount?: number } = { paid: true }
+      if (ids.length) {
+        try { pay = await payOrders(ids) } catch (e) { showToast(t(`wt.err.${typeof e === 'string' ? e : 'failed'}`)); throw e }
+      }
+      if (pay.url) {
+        for (const b of list) b.status = 'unpaid'
+        openPay(pay.url)
+        setS((o) => ({ ...o, books: [...list, ...o.books], pay: { url: pay.url!, ids, amount: pay.amount }, screen: 'paywait', history: [] }))
+        return
+      }
       setS((o) => ({ ...o, books: [...list, ...o.books], screen: 'thanks', history: [] }))
     }} />
+  }
+
+  /* ---------- 10b. Waiting for the Kaspi payment ---------- */
+  if (s.screen === 'paywait' && s.pay) {
+    body = <PayWait t={t} pay={s.pay} onPaid={() => {
+      haptic.ok()
+      setS((o) => ({ ...o, pay: null, screen: 'thanks', books: o.books.map((b) => (b.serverId && o.pay?.ids.includes(b.serverId) && b.status === 'unpaid' ? { ...b, status: 'drawing' } : b)) }))
+    }} />
+    main = <MainBtn label={t('pay.open')} onClick={() => { haptic.tap(); openPay(s.pay!.url) }} />
   }
 
   /* ---------- 11. Thanks ---------- */
@@ -1053,6 +1075,26 @@ function Payment({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
   )
 }
 
+function PayWait({ t, pay, onPaid }: { t: T; pay: { url: string; ids: string[]; amount?: number }; onPaid: () => void }) {
+  const done = useRef(false)
+  useEffect(() => {
+    const id = setInterval(async () => {
+      if (done.current) return
+      const o = await fetchOrder(pay.ids[0]).catch(() => null)
+      if (o && o.status !== 'unpaid') { done.current = true; clearInterval(id); onPaid() }
+    }, 4000)
+    return () => clearInterval(id)
+  }, [pay.ids.join()])
+  return (
+    <div className="waiting">
+      <BookDraw />
+      <h1 className="fade-up">{t('pay.waitTitle')}</h1>
+      <Razia text={t('pay.waitText', { total: fmt(pay.amount || 0) })} />
+      <div className="wtime">{t('pay.wait')}</div>
+    </div>
+  )
+}
+
 function PayBtn({ label, onPaid }: { label: string; onPaid: () => void | Promise<void> }) {
   const [loading, setLoading] = useState(false)
   return <MainBtn label={label} loading={loading} onClick={() => { if (loading) return; setLoading(true); setTimeout(() => { Promise.resolve(onPaid()).catch(() => setLoading(false)) }, 600) }} />
@@ -1073,7 +1115,7 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
       )}
       <div className="books">
         {s.books.map((b) => {
-          const st = b.serverId && !b.ready ? (b.failed ? 'st.failed' : 'st.drawing') : b.status === 'drawing' ? 'st.drawing' : b.status === 'pdf' ? 'st.pdf' : `st.${b.status}`
+          const st = b.status === 'unpaid' ? 'st.unpaid' : b.serverId && !b.ready ? (b.failed ? 'st.failed' : 'st.drawing') : b.status === 'drawing' ? 'st.drawing' : b.status === 'pdf' ? 'st.pdf' : `st.${b.status}`
           return (
             <div key={b.id} className="book fade-up">
               <img src={b.cover} alt="" />
@@ -1086,7 +1128,7 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
                     {statusOrder.map((x) => <i key={x} className={statusOrder.indexOf(x) <= statusOrder.indexOf(b.status) ? 'on' : ''} title={t(`st.${x}`)} />)}
                   </div>
                 )}
-                {b.serverId && !b.ready && !b.failed && (
+                {b.serverId && !b.ready && !b.failed && b.status !== 'unpaid' && (
                   <div className="bk-progress">
                     <div className="bar"><i style={{ width: `${Math.max(8, ((b.done || 0) / (b.total || 1)) * 100)}%` }} /></div>
                     <div className="small">{t('b.pages', { n: b.done || 0, total: b.total || b.pages?.length || 0 })} · {t(b.format === 'print' ? 'b.waitPrint' : 'b.wait')}</div>

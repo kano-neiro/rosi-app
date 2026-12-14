@@ -9,14 +9,16 @@ import { buildPdf, jpeg, png } from './pdf'
 import type { Placement, PdfImage } from './pdf'
 import { appButton, sendPdfDoc, tgCall } from './tgapi'
 import { admins, PICKUP } from './tgapi'
+import { checkoutPaid } from './pay'
 
 export type Kind = 'preview' | 'book'
-export type Status = 'drawing' | 'sending' | 'ready' | 'failed'
+export type Status = 'unpaid' | 'drawing' | 'sending' | 'ready' | 'failed'
 export type PageState = { src: string; face?: string; job?: string; url?: string; tries: number; state: 'none' | 'wait' | 'done' | 'fail'; err?: string }
 export type OrderData = {
   product: string; gender: string; title: string; nom: string; lang: string
   photo: string; pages: PageState[]; from?: string
   title_layer?: { w: number; h: number }; text_pack?: boolean; format?: 'pdf' | 'print'; delivery?: Record<string, unknown>; admin_sent?: boolean; cust_sent?: boolean; stage?: Stage; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; starts?: number; err?: string
+  checkout?: string; pay_url?: string; amount?: number; paid?: { at: number; by: string }; pay_checked?: number
 }
 export type Order = { id: string; uid: string; chat: number | null; kind: Kind; status: Status; data: OrderData; created: number; updated: number }
 
@@ -89,13 +91,14 @@ export const publicOrder = (o: Order) => ({
 const L = (o: Order, kk: string, ru: string) => (o.data.lang === 'ru' ? ru : kk)
 
 /** Starts the page jobs. Pages already drawn in `reuse` (the preview) are copied. */
-export async function startPages(env: Env, srcs: string[], photo: string, reuse?: PageState[]) {
+export async function startPages(env: Env, srcs: string[], photo: string, reuse?: PageState[], submitNow = true) {
   const pages: PageState[] = srcs.map((src) => {
     const face = FACES[src]?.id
     const old = reuse?.find((p) => p.src === src && (p.state === 'done' || p.state === 'wait'))
     if (old) return { ...old }
     return { src, face: face && PAGES[face] ? face : undefined, tries: 0, state: face && PAGES[face] ? 'wait' : 'none' }
   })
+  if (!submitNow) return pages // drawn after payment: advance() submits pages without a job
   await Promise.all(pages.map(async (p) => {
     if (p.state !== 'wait' || p.job) return
     try { p.job = await submit(env, p.face!, photo); p.tries = 1 } catch (e) { p.err = String(e).slice(0, 120); p.tries = 1 }
@@ -263,6 +266,16 @@ async function deliver(env: Env, o: Order): Promise<number> {
 
 /** Cron: move every unfinished order forward, newest first, within the subrequest budget. */
 export async function tick(env: Env) {
+  // checkouts paid while nobody was looking (no webhook, app closed)
+  if (env.AITOLE_KEY) {
+    const seen = new Set<string>()
+    for (const o of await unpaidRecent(env, 4)) {
+      const co = o.data.checkout!
+      if (seen.has(co)) continue
+      seen.add(co)
+      if (await checkoutPaid(env, co).catch(() => false)) for (const x of await ordersByCheckout(env, co)) await startPaid(env, x, 'cron')
+    }
+  }
   // a send that died halfway: try again
   await env.DB.prepare("UPDATE orders SET status = 'drawing' WHERE status = 'sending' AND updated < ?").bind(Date.now() - 5 * 60_000).run()
   // give up on orders older than 6 hours
@@ -279,4 +292,37 @@ export async function resend(env: Env, o: Order) {
   if (!o.chat || !o.data.file_id || o.data.format === 'print') return false
   const r = await tgCall(env, 'sendDocument', { chat_id: o.chat, document: o.data.file_id, caption: `📖 ${o.data.title}` })
   return r.ok
+}
+
+/** A book was paid: start drawing it and tell the customer. */
+export async function startPaid(env: Env, o: Order, by: string) {
+  if (o.status !== 'unpaid') return
+  o.status = 'drawing'
+  o.data.paid = { at: Date.now(), by }
+  await saveOrder(env, o)
+  if (o.chat && env.BOT_TOKEN) {
+    let text: string
+    if (o.data.format === 'print') {
+      const pickup = (o.data.delivery as { method?: string } | undefined)?.method === 'pickup'
+      text = L(o, `✅ Төлем қабылданды: «${o.data.title}».\nКітапты баспаға дайындап жатырмыз, ол 1–2 күнде басылады.\n` +
+        (pickup ? `Дайын болғанда осы чатқа жазамыз, тегін алып кетесіз: ${PICKUP.kk}.` : 'Жеткізу ақысы бөлек: қалаңызға қарай есептеп, осы чатқа жазамыз.'),
+      `✅ Оплата получена: «${o.data.title}».\nГотовим книгу к печати, её напечатают за 1–2 дня.\n` +
+        (pickup ? `Когда будет готова, напишем в этот чат. Забрать бесплатно: ${PICKUP.ru}.` : 'Доставка оплачивается отдельно: посчитаем по вашему городу и напишем в этот чат.'))
+    } else {
+      text = L(o, `✅ Төлем қабылданды!\n⏳ «${o.data.title}» жасалып жатыр, шамамен 3–5 минут. Қосымшаны жаба беріңіз: кітап дайын болғанда PDF осы чатқа келеді.`,
+        `✅ Оплата получена!\n⏳ «${o.data.title}» уже рисуется, примерно 3–5 минут. Приложение можно закрыть: готовая книга в PDF придёт в этот чат.`)
+    }
+    await tgCall(env, 'sendMessage', { chat_id: o.chat, text, reply_markup: appButton(env, L(o, 'Менің кітаптарым', 'Мои книги'), 'books') }).catch(() => {})
+  }
+  await advance(env, o, 20).catch(() => 0)
+}
+
+/** All unpaid orders behind one checkout. */
+export async function ordersByCheckout(env: Env, checkout: string) {
+  const r = await env.DB.prepare("SELECT * FROM orders WHERE status = 'unpaid' AND json_extract(data, '$.checkout') = ?").bind(checkout).all<Row>()
+  return r.results.map(fromRow)
+}
+export async function unpaidRecent(env: Env, limit = 5) {
+  const r = await env.DB.prepare("SELECT * FROM orders WHERE status = 'unpaid' AND created > ? AND json_extract(data, '$.checkout') IS NOT NULL ORDER BY created DESC LIMIT ?").bind(Date.now() - 2 * 3600_000, limit).all<Row>()
+  return r.results.map(fromRow)
 }
