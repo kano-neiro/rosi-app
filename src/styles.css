@@ -458,3 +458,5 @@ p { margin: 0 0 12px; }
 /* a product that is not ready yet */
 .pcard.soon { opacity: .55; filter: grayscale(.35); cursor: default; }
 .pcard.soon .chev { display: none; }
+
+.pv-once{text-align:center;font-size:13px;color:var(--muted,#8a7f86);margin:6px 16px 0}

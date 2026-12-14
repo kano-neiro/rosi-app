@@ -55,7 +55,7 @@ export function dataUrlToBlob(d: string) {
   return new Blob([u], { type })
 }
 
-export type SwapError = 'limit' | 'photo' | 'nsfw' | 'failed' | 'network'
+export type SwapError = 'limit' | 'photo' | 'nsfw' | 'failed' | 'network' | 'tg'
 export type Job = { src: string; id: string }
 
 /** Sends the photo once and starts one generation per page that has a face. */

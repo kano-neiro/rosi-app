@@ -46,23 +46,53 @@ function cors(req: Request): Record<string, string> {
 const json = (req: Request, data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors(req) } })
 
-async function who(req: Request, env: Env): Promise<{ uid: string; chat: number | null } | null> {
+type TgUser = { id?: number; first_name?: string; last_name?: string; username?: string; language_code?: string; allows_write_to_pm?: boolean }
+type Me = { uid: string; chat: number | null; user?: TgUser }
+
+async function who(req: Request, env: Env): Promise<Me | null> {
   const init = req.headers.get('X-Tg-Init-Data') || ''
   if (init && env.BOT_TOKEN && (await validInitData(init, env.BOT_TOKEN))) {
-    const u = JSON.parse(new URLSearchParams(init).get('user') || '{}') as { id?: number }
-    if (u.id) return { uid: `tg:${u.id}`, chat: u.id }
+    const u = JSON.parse(new URLSearchParams(init).get('user') || '{}') as TgUser
+    if (u.id) return { uid: `tg:${u.id}`, chat: u.id, user: u }
   }
   const c = req.headers.get('X-Client-Id') || ''
   if (/^[a-z0-9]{12,40}$/i.test(c)) return { uid: `c:${c}`, chat: null }
   return null
 }
 
+/** Everyone who opened the app or the bot, for later mailings. */
+async function saveUser(env: Env, chat: number, u: TgUser, src = '') {
+  const now = Date.now()
+  await env.DB.prepare(`INSERT INTO users (chat, first_name, last_name, username, lang, allows_pm, src, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(chat) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, username = excluded.username, lang = excluded.lang,
+    allows_pm = MAX(users.allows_pm, excluded.allows_pm), src = COALESCE(NULLIF(users.src, ''), excluded.src), last_seen = excluded.last_seen`)
+    .bind(chat, (u.first_name || '').slice(0, 64), (u.last_name || '').slice(0, 64), (u.username || '').slice(0, 64), (u.language_code || '').slice(0, 8),
+      u.allows_write_to_pm ? 1 : 0, src.slice(0, 64), now, now).run().catch((e) => console.log('user', String(e)))
+}
+
+// One free preview per Telegram account and product: every drawing costs money.
+const FREE_PREVIEW = ['ertegi', 'boyamaq']
+async function usedPreview(env: Env, uid: string, product: string) {
+  const r = await env.DB.prepare('SELECT order_id FROM previews WHERE uid = ? AND product = ?').bind(uid, product).first<{ order_id: string }>()
+  if (!r) return null
+  const o = await getOrder(env, r.order_id)
+  return o && o.status !== 'failed' ? o : null
+}
+
 const str = (f: FormData, k: string, max = 80) => String(f.get(k) || '').slice(0, max)
 
-async function createOrder(req: Request, env: Env, me: { uid: string; chat: number | null }) {
+async function createOrder(req: Request, env: Env, me: Me) {
   const f = await req.formData()
   const kind = str(f, 'kind') as Kind
   if (kind !== 'preview' && kind !== 'book') return json(req, { error: 'kind' }, 400)
+  const admin = !!env.ADMIN_CHAT && me.uid === `tg:${env.ADMIN_CHAT}`
+  if (kind === 'preview') {
+    const product = str(f, 'product', 20)
+    if (!FREE_PREVIEW.includes(product)) return json(req, { error: 'product' }, 400)
+    if (!me.chat) return json(req, { error: 'tg_only' }, 403)
+    const used = admin ? null : await usedPreview(env, me.uid, product)
+    if (used) return json(req, { error: 'used', order: publicOrder(used) }, 409)
+  }
   if ((await countToday(env, me.uid, kind)) >= PER_DAY[kind]) return json(req, { error: 'limit' }, 429)
   const srcs = str(f, 'pages', 600).split(',').map((s) => s.split('/').pop() || '').filter((s) => PAGE.test(s)).slice(0, 14)
   if (!srcs.length) return json(req, { error: 'pages' }, 400)
@@ -105,6 +135,7 @@ async function createOrder(req: Request, env: Env, me: { uid: string; chat: numb
     o.data.text_pack = true
   }
   await saveOrder(env, o)
+  if (kind === 'preview') await env.DB.prepare('INSERT OR REPLACE INTO previews (uid, product, order_id, at) VALUES (?, ?, ?, ?)').bind(me.uid, o.data.product, o.id, Date.now()).run()
   if (kind === 'book' && o.chat && env.BOT_TOKEN) {
     const kk = `⏳ «${o.data.title}» жасалып жатыр.\nШамамен 3–5 минут. Қосымшаны жаба беріңіз: кітап дайын болғанда PDF осы чатқа келеді.`
     const ru = `⏳ «${o.data.title}» уже рисуется.\nПримерно 3–5 минут. Приложение можно закрыть: готовая книга в PDF придёт в этот чат.`
@@ -126,12 +157,13 @@ export default {
         if (!env.BOT_TOKEN) return new Response('no', { status: 503 })
         const want = [...(await hmac(new TextEncoder().encode('hook'), env.BOT_TOKEN))].slice(0, 16).map((x) => x.toString(16).padStart(2, '0')).join('')
         if (req.headers.get('X-Telegram-Bot-Api-Secret-Token') !== want) return new Response('no', { status: 403 })
-        const upd = (await req.json()) as { message?: { chat: { id: number }; text?: string; from?: { first_name?: string; username?: string } } }
+        const upd = (await req.json()) as { message?: { chat: { id: number }; text?: string; from?: TgUser } }
         const msg = upd.message
         if (msg) await env.DB.prepare('INSERT INTO bot_msgs (chat, name, username, text, at) VALUES (?, ?, ?, ?, ?)')
           .bind(msg.chat.id, msg.from?.first_name || null, msg.from?.username || null, (msg.text || '').slice(0, 200), Date.now()).run().catch(() => {})
         if (msg?.text?.startsWith('/start')) {
           const ref = msg.text.split(' ')[1] || ''
+          await saveUser(env, msg.chat.id, { ...msg.from, allows_write_to_pm: true }, ref || 'start')
           await tgCall(env, 'sendMessage', {
             chat_id: msg.chat.id,
             text: 'Сәлеметсіз бе! Мен Разиямын 🌸\nБалаңыздың бейнесімен жеке ертегі кітабын жасайық.\n\nЗдравствуйте! Я Разия. Давайте сделаем сказку с лицом вашего ребёнка.',
@@ -146,11 +178,13 @@ export default {
         if (!cors(req)['Access-Control-Allow-Origin']) return json(req, { error: 'origin' }, 403)
         const me = await who(req, env)
         if (!me) return json(req, { error: 'who' }, 401)
+        if (me.chat && me.user) await saveUser(env, me.chat, me.user)
         return await createOrder(req, env, me)
       }
       if (url.pathname === '/orders' && req.method === 'GET') {
         const me = await who(req, env)
         if (!me) return json(req, { orders: [] })
+        if (me.chat && me.user) await saveUser(env, me.chat, me.user)
         return json(req, { orders: (await listOrders(env, me.uid)).map(publicOrder) })
       }
       const om = url.pathname.match(/^\/order\/([0-9a-f-]{36})(\/resend)?$/i)

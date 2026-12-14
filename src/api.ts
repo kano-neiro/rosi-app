@@ -25,6 +25,12 @@ export type ServerOrder = {
 export async function createOrder(fd: FormData): Promise<ServerOrder> {
   let r: Response
   try { r = await fetch(API_BASE + '/order', { method: 'POST', body: fd, headers: headers() }) } catch { throw 'network' as SwapError }
+  if (r.status === 409) {
+    // this account already has its one free preview for this book: open that one
+    const j = (await r.json().catch(() => ({}))) as { order?: ServerOrder }
+    if (j.order) throw { used: j.order }
+  }
+  if (r.status === 403) throw 'tg' as SwapError
   if (r.status === 429) throw 'limit' as SwapError
   if (r.status === 400) throw 'photo' as SwapError
   if (!r.ok) throw 'failed' as SwapError

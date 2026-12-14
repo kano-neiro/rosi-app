@@ -233,10 +233,12 @@ export default function App() {
 
   // books drawn on the server: keep their progress fresh, tell when one is ready
   const sBooks = useRef(s.books); sBooks.current = s.books
+  const previews = useRef<ServerOrder[]>([])
   const lang = useRef(s.lang); lang.current = s.lang
   const syncBooks = async () => {
     const list = await fetchOrders()
     if (!list) return
+    previews.current = list.filter((o) => o.kind === 'preview' && o.status !== 'failed')
     const books = list.filter((o) => o.kind === 'book')
     let readyNow = false
     setS((o) => {
@@ -373,15 +375,14 @@ export default function App() {
   /* ---------- 6. Waiting ---------- */
   if (s.screen === 'waiting') {
     body = <Waiting t={t} s={s} forms={forms} onOrder={(id, key) => up({ previewOrder: id, previewFor: key })}
+      onUsed={(o) => { showToast(t('pv.onceToast')); setS((x) => ({ ...x, previewOrder: o.id, previewFor: 'used', gender: (o.gender as Gender) || x.gender, name: o.nom || x.name, formsOverride: null })) }}
       onDone={(gen) => { haptic.ok(); setS((o) => ({ ...o, gen: gen || o.gen, screen: 'preview' })) }}
       onFail={() => { haptic.err(); setS((o) => ({ ...o, redos: Math.min(FREE_REDOS, o.redos + 1) })) }} onNewPhoto={() => go('photo')} />
   }
 
   /* ---------- 7. Preview ---------- */
   if (s.screen === 'preview') {
-    body = <Preview t={t} s={s} forms={forms}
-      onRedo={() => { if (s.redos > 0) { up({ redos: s.redos - 1, previewOrder: null }); go('waiting') } }}
-      onNewPhoto={() => { up({ previewOrder: null }); go('photo') }} />
+    body = <Preview t={t} s={s} forms={forms} />
     main = <MainBtn label={t('pv.cta')} onClick={() => { if (isDamu) { up({ format: 'pdf', bundle: false }); go('payment') } else go('format') }} />
   }
 
@@ -557,6 +558,14 @@ export default function App() {
             <p>{t(`sh.${sheet}`)}</p>
             <button className="main-btn" onClick={() => {
               haptic.tap(); const p = sheet; setSheet(null)
+              const used = previews.current.find((x) => x.product === p)
+              if (used) {
+                // one free preview per account: show the one already made
+                showToast(t('pv.onceToast'))
+                setS((o) => ({ ...o, product: p, gender: (used.gender as Gender) || o.gender, name: used.nom || o.name, formsOverride: null, age: null,
+                  previewOrder: used.id, previewFor: 'used', gen: {}, screen: 'waiting', history: [...o.history, o.screen] }))
+                return
+              }
               setS((o) => ({ ...o, product: p, age: o.product === p ? o.age : null, previewOrder: o.product === p ? o.previewOrder : null, gen: o.product === p ? o.gen : {}, screen: p === 'damu' ? 'age' : 'name', history: [...o.history, o.screen] }))
             }}>{t('sh.cta')}</button>
           </div>
@@ -826,8 +835,8 @@ function BookDraw() {
 
 const previewKey = (s: State) => `${s.product}|${s.gender}|${s.photo?.length || 0}|${(s.photo || '').slice(-40)}`
 
-function Waiting({ t, s, forms, onOrder, onDone, onFail, onNewPhoto }: {
-  t: T; s: State; forms: NameForms; onOrder: (id: string, key: string) => void; onDone: (gen?: Record<string, string>) => void; onFail: () => void; onNewPhoto: () => void
+function Waiting({ t, s, forms, onOrder, onUsed, onDone, onFail, onNewPhoto }: {
+  t: T; s: State; forms: NameForms; onOrder: (id: string, key: string) => void; onUsed: (o: ServerOrder) => void; onDone: (gen?: Record<string, string>) => void; onFail: () => void; onNewPhoto: () => void
 }) {
   const [p, setP] = useState(0)
   const [err, setErr] = useState<SwapError | null>(null)
@@ -835,7 +844,7 @@ function Waiting({ t, s, forms, onOrder, onDone, onFail, onNewPhoto }: {
   useEffect(() => {
     const prev = previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34')
     const srcs = prev.filter((x) => !x.locked).map((x) => x.src)
-    const real = !!s.photo && canSwap(srcs)
+    const real = (!!s.photo || s.previewFor === 'used') && canSwap(srcs)
     const D = real ? 80000 : 9000
     let real_k = 0, stopped = false
     setErr(null); setP(0)
@@ -851,15 +860,21 @@ function Waiting({ t, s, forms, onOrder, onDone, onFail, onNewPhoto }: {
       (async () => {
         // the drawing happens on the server: reopening the app picks up the same order
         const key = previewKey(s)
-        let oid = s.previewOrder && s.previewFor === key && run === 0 ? s.previewOrder : null
+        let oid = s.previewOrder && ((s.previewFor === key && run === 0) || s.previewFor === 'used') ? s.previewOrder : null
         if (!oid) {
           const fd = new FormData()
           fd.append('kind', 'preview'); fd.append('product', s.product || 'ertegi'); fd.append('gender', s.gender || 'girl')
           fd.append('pages', srcs.map((x) => x.split('/').pop()).join(','))
           fd.append('title', t(`cover.${s.product || 'ertegi'}`, { gen: forms.gen })); fd.append('nom', forms.nom); fd.append('lang', s.lang)
           fd.append('photo', dataUrlToBlob(s.photo!), 'photo.jpg')
-          const o = await createOrder(fd)
-          oid = o.id; onOrder(o.id, key)
+          try {
+            const o = await createOrder(fd)
+            oid = o.id; onOrder(o.id, key)
+          } catch (e) {
+            const u = (e as { used?: ServerOrder })?.used
+            if (!u) throw e
+            oid = u.id; onUsed(u)
+          }
         } else start = Date.now() - 20000
         for (let i = 0; i < 200 && !stopped; i++) {
           await new Promise((r) => setTimeout(r, i < 2 ? 4000 : 3000))
@@ -886,10 +901,12 @@ function Waiting({ t, s, forms, onOrder, onDone, onFail, onNewPhoto }: {
         <BookDraw />
         <h1 className="fade-up">{t('wt.err.title')}</h1>
         <Razia text={t(`wt.err.${err}`)} />
-        <div className="pv-actions">
-          <button className="link" onClick={() => setRun((x) => x + 1)}>{t('wt.err.retry')}</button>
-          <button className="link" onClick={onNewPhoto}>{t('pv.newPhoto')}</button>
-        </div>
+        {err !== 'tg' && (
+          <div className="pv-actions">
+            <button className="link" onClick={() => setRun((x) => x + 1)}>{t('wt.err.retry')}</button>
+            <button className="link" onClick={onNewPhoto}>{t('pv.newPhoto')}</button>
+          </div>
+        )}
       </div>
     )
   }
@@ -953,7 +970,7 @@ function WaReviews({ t }: { t: T }) {
   )
 }
 
-function Preview({ t, s, forms, onRedo, onNewPhoto }: { t: T; s: State; forms: NameForms; onRedo: () => void; onNewPhoto: () => void }) {
+function Preview({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
   const pages = previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34')
   const [idx, setIdx] = useState(0)
   const ref = useRef<HTMLDivElement>(null)
@@ -995,16 +1012,7 @@ function Preview({ t, s, forms, onRedo, onNewPhoto }: { t: T; s: State; forms: N
         ))}
       </div>
       <div className="pcount">{t('pv.page', { n: idx + 1, total: pages.length })}</div>
-      {!isDamu && (
-        <div className="pv-actions">
-          {s.redos > 0 ? (
-            <button className="link" onClick={onRedo}>{t('pv.redo')} <span>· {t('pv.redoLeft', { n: s.redos })}</span></button>
-          ) : (
-            <div className="limit">{t('pv.limit')} <button className="link inline">{t('pv.write')}</button></div>
-          )}
-          <button className="link" onClick={onNewPhoto}>{t('pv.newPhoto')}</button>
-        </div>
-      )}
+      {!isDamu && <div className="pv-once">{t('pv.once')}</div>}
     </div>
   )
 }
