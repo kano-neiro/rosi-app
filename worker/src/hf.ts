@@ -2,7 +2,7 @@
 import type { Env } from './env'
 
 export const API = 'https://api.higgsfield.ai'
-const ORIGINS = ['https://kano-neiro.github.io']
+const ORIGINS = ['https://qanat-ai.github.io']
 export const MAX_PHOTO = 6 * 1024 * 1024
 export const EXPIRES = '86400'
 

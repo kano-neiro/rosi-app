@@ -8,6 +8,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: npm i --no-save playwright@latest && npx playwright install --with-deps webkit
-      - run: node tools/ci/ios-check.cjs https://kano-neiro.github.io/rosi-app/
+      - run: node tools/ci/ios-check.cjs https://qanat-ai.github.io/rosi-app/
       - uses: actions/upload-artifact@v4
         with: { name: shot, path: shot.png }

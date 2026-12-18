@@ -21,7 +21,7 @@ import { advance, countToday, getOrder, listOrders, ordersByCheckout, publicOrde
 import { amountFor, checkoutPaid, createCheckout, payEnabled, validHook } from './pay'
 import type { Kind, Order, Stage } from './orders'
 
-const ORIGINS = ['https://kano-neiro.github.io']
+const ORIGINS = ['https://qanat-ai.github.io']
 const UUID = /^[0-9a-f-]{36}$/i
 const PAGE = /^[a-z0-9_]+\.jpg$/
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
