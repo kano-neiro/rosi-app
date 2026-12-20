@@ -1,0 +1,35 @@
+name: Higgsfield model probe
+# Checks which Higgsfield API model paths exist. Sends an empty body, so nothing is generated.
+# Prints only HTTP status and the start of the error text, never the key.
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          HF_KEY: ${{ secrets.HIGGSFIELD_KEY }}
+        run: |
+          for p in \
+            marketing-studio/image/sunburst \
+            marketing-studio/image/flare \
+            marketing-studio/image \
+            marketing-studio/image/gpt-image-2-6 \
+            marketing-studio/image/gpt-image-2.6 \
+            openai/gpt-image-2.6 \
+            openai/gpt-image-2-6 \
+            openai/gpt-image-2.6/edit \
+            openai/gpt-image-2.5 \
+            openai/gpt-image-2 \
+            gpt-image-2.6 \
+            gpt-image-2-6 \
+            google/nano-banana-3 \
+            google/nano-banana-3/edit \
+            nano-banana-3 \
+            higgsfield-ai/soul/v2/standard \
+            definitely/not-a-model ; do
+            code=$(curl -s -o out.txt -w '%{http_code}' -X POST "https://api.higgsfield.ai/$p" \
+              -H "Authorization: Key $HF_KEY" -H 'Content-Type: application/json' -d '{}')
+            echo "$code  $p  $(head -c 300 out.txt | tr '\n' ' ')"
+          done
