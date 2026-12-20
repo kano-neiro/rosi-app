@@ -12,24 +12,21 @@ jobs:
           HF_KEY: ${{ secrets.HIGGSFIELD_KEY }}
         run: |
           for p in \
-            marketing-studio/image/sunburst \
-            marketing-studio/image/flare \
-            marketing-studio/image \
-            marketing-studio/image/gpt-image-2-6 \
-            marketing-studio/image/gpt-image-2.6 \
-            openai/gpt-image-2.6 \
-            openai/gpt-image-2-6 \
-            openai/gpt-image-2.6/edit \
-            openai/gpt-image-2.5 \
-            openai/gpt-image-2 \
-            gpt-image-2.6 \
-            gpt-image-2-6 \
-            google/nano-banana-3 \
-            google/nano-banana-3/edit \
-            nano-banana-3 \
-            higgsfield-ai/soul/v2/standard \
-            definitely/not-a-model ; do
+            marketing-studio/image/gpt-2.6 marketing-studio/image/2.6 marketing-studio/image/v2.6 \
+            marketing-studio/image/gpt-image-2-6-flare marketing-studio/image/sunburst-2.6 \
+            openai/gpt-image-2-6/edit openai/gpt-image/2.6 openai/gpt-image-2.6/text-to-image \
+            higgsfield-ai/gpt-image-2.6 chatgpt-image-2-6 gpt-image/2.6 \
+            google/nano-banana-pro google/nano-banana-2 google/nano-banana-pro/edit nano-banana-pro \
+            bytedance/seedream/v4/edit definitely/not-a-model ; do
             code=$(curl -s -o out.txt -w '%{http_code}' -X POST "https://api.higgsfield.ai/$p" \
               -H "Authorization: Key $HF_KEY" -H 'Content-Type: application/json' -d '{}')
             echo "$code  $p  $(head -c 300 out.txt | tr '\n' ' ')"
+          done
+          # Schema check: the bad aspect_ratio makes every call fail validation, so nothing is generated.
+          for p in marketing-studio/image marketing-studio/image/sunburst; do
+            for b in '{"prompt":"x","aspect_ratio":"zzz"}' '{"prompt":"x","aspect_ratio":"zzz","model":"zzz"}' '{"prompt":"x","aspect_ratio":"zzz","variant":"zzz"}' '{"prompt":"x","aspect_ratio":"1:1","quality":"zzz"}' '{"prompt":"x","aspect_ratio":"1:1","model":"zzz","resolution":"zzz"}'; do
+              code=$(curl -s -o out.txt -w '%{http_code}' -X POST "https://api.higgsfield.ai/$p" \
+                -H "Authorization: Key $HF_KEY" -H 'Content-Type: application/json' -d "$b")
+              echo "$code  $p  $b  $(head -c 500 out.txt | tr '\n' ' ')"
+            done
           done
