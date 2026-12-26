@@ -11,12 +11,9 @@ jobs:
       - env:
           HF_KEY: ${{ secrets.HIGGSFIELD_KEY }}
         run: |
-          echo "== GET /models"
-          curl -s "https://api.higgsfield.ai/models" -H "Authorization: Key $HF_KEY" | head -c 6000; echo
-          for p in nano-banana nano-banana/edit nano-banana-3 nano-banana-3/edit nano-banana-2 nano-banana-pro \
-            google/nano-banana-3 google/nano-banana-3/edit nano-banana/3 nano-banana/v3 nano-banana-3/text-to-image \
-            nano_banana_3 marketing-studio/image/sunburst definitely/not-a-model ; do
-            code=$(curl -s -o out.txt -w '%{http_code}' -X POST "https://api.higgsfield.ai/$p" \
-              -H "Authorization: Key $HF_KEY" -H 'Content-Type: application/json' -d '{}')
-            echo "$code  $p  $(head -c 300 out.txt | tr '\n' ' ')"
-          done
+          echo "== GET /models (images)"
+          curl -s "https://api.higgsfield.ai/models?limit=500" -H "Authorization: Key $HF_KEY" > models.json
+          jq -r '.total' models.json
+          jq -r '.items[] | select(.output_type=="image") | "\(.slug) | \(.title) | \(.base_credits) | \(.operation_type|join(","))"' models.json
+          echo "== NB/GPT search all"
+          jq -r '.items[] | select((.slug+.title)|test("banana|gpt|openai|google|gemini";"i")) | "\(.slug) | \(.title) | \(.output_type) | \(.base_credits)"' models.json
