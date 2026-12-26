@@ -1,6 +1,6 @@
 name: Higgsfield model probe
 # Checks which Higgsfield API model paths exist. Sends an empty body, so nothing is generated.
-# Prints only HTTP status and the start of the error text, never the key.
+# Prints only HTTP status and the start of the reply, never the key.
 on: workflow_dispatch
 permissions:
   contents: read
@@ -11,11 +11,11 @@ jobs:
       - env:
           HF_KEY: ${{ secrets.HIGGSFIELD_KEY }}
         run: |
-          for p in \
-            gpt_image_2_6 gpt_image_2_5 nano_banana_3 nano-banana-2 nano-banana nano_banana_pro \
-            gpt-image-2-6-flare gpt-image-2.6-flare gpt-image gpt-image-2.5 gpt-image-2 openai-gpt-image-2-6 \
-            gpt-image-2-6/edit gpt-image-2.6/edit nano-banana-3/edit nano-banana-pro/edit \
-            seedream-5.5 kling-image-4 soul-2 marketing-studio marketing-studio/image/gpt ; do
+          echo "== GET /models"
+          curl -s "https://api.higgsfield.ai/models" -H "Authorization: Key $HF_KEY" | head -c 6000; echo
+          for p in nano-banana nano-banana/edit nano-banana-3 nano-banana-3/edit nano-banana-2 nano-banana-pro \
+            google/nano-banana-3 google/nano-banana-3/edit nano-banana/3 nano-banana/v3 nano-banana-3/text-to-image \
+            nano_banana_3 marketing-studio/image/sunburst definitely/not-a-model ; do
             code=$(curl -s -o out.txt -w '%{http_code}' -X POST "https://api.higgsfield.ai/$p" \
               -H "Authorization: Key $HF_KEY" -H 'Content-Type: application/json' -d '{}')
             echo "$code  $p  $(head -c 300 out.txt | tr '\n' ' ')"
