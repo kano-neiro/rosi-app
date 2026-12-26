@@ -3,6 +3,9 @@ export type Product = 'ertegi' | 'boyamaq' | 'damu'
 export type Gender = 'girl' | 'boy'
 export type Age = '23' | '34' | '46'
 export type Format = 'pdf' | 'print'
+// Two girl fairy tales: Aiaru (New Year ball) and Aidai (the same story as the girl's coloring book)
+export type Story = 'aiaru' | 'aidai'
+export const STORIES: Story[] = ['aidai', 'aiaru']
 
 const m = (f: string) => `./m/${f}`
 
@@ -24,6 +27,11 @@ export const PRODUCT_CARD: Record<Product, Record<Gender, string>> = {
   damu: { girl: m('damu_cover.jpg'), boy: m('damu_cover.jpg') },
 }
 
+const AIDAI_SHEET = [m('bqg_1.jpg'), m('aidai_1.jpg'), m('aidai_3.jpg'), m('aidai_6.jpg'), m('aidai_8.jpg')]
+export const sheetPages = (p: Product, g: Gender, story?: Story) =>
+  p === 'ertegi' && g === 'girl' && story === 'aidai' ? AIDAI_SHEET : SHEET_PAGES[p][g]
+export const storyCard: Record<Story, string> = { aiaru: m('aiaru_1.jpg'), aidai: m('aidai_1.jpg') }
+
 export const SHEET_PAGES: Record<Product, Record<Gender, string[]>> = {
   ertegi: {
     girl: [m('aiaru_1.jpg'), m('aiaru_3.jpg'), m('aiaru_4.jpg'), m('aiaru_8.jpg')],
@@ -44,7 +52,7 @@ export const GENDER_IMG: Record<Gender, string> = { girl: m('aiaru_1.jpg'), boy:
 
 export type PreviewPage = { src: string; locked: boolean; cover?: boolean }
 
-export function previewPages(p: Product, g: Gender, age: Age): PreviewPage[] {
+export function previewPages(p: Product, g: Gender, age: Age, story?: Story): PreviewPage[] {
   if (p === 'damu') {
     const c = age === '23' ? 'damu_23' : age === '34' ? 'damu_34' : 'damu_46'
     return [
@@ -52,7 +60,7 @@ export function previewPages(p: Product, g: Gender, age: Age): PreviewPage[] {
       ...['damu_23', 'damu_34', 'damu_46'].filter((x) => x !== c).map((x) => ({ src: m(`${x}_blur.jpg`), locked: true })),
     ]
   }
-  const book = BOOKS[p === 'boyamaq' ? 'boyamaq' : 'ertegi'][g]
+  const book = bookOf(p === 'boyamaq' ? 'boyamaq' : 'ertegi', g, story)
   return [
     { src: m(book.cover), locked: false, cover: true },
     { src: m(book.pages[0]), locked: false },
@@ -73,6 +81,13 @@ const BOOKS: Record<'ertegi' | 'boyamaq', Record<Gender, { cover: string; pages:
     boy: { cover: 'sanzhar_cover_clean.jpg', pages: range('szl_', 1, 8) },
   },
 }
+// Aidai's tale shares the cover with her coloring book
+const AIDAI = { cover: 'bqg_1_clean.jpg', pages: range('aidai_', 1, 8) }
+const bookOf = (p: 'ertegi' | 'boyamaq', g: Gender, story?: Story) =>
+  p === 'ertegi' && g === 'girl' && story === 'aidai' ? AIDAI : BOOKS[p][g]
+/** Which girl tale the pages of an order belong to. */
+export const storyOfPages = (srcs: string[]): Story | undefined =>
+  srcs.some((x) => x.includes('aidai_')) ? 'aidai' : srcs.some((x) => x.includes('aiaru_')) ? 'aiaru' : undefined
 
 export const WAIT_MEDIA = [
   { video: m('aidai_coloring.mp4'), poster: m('aidai_coloring_poster.jpg'), cap: 'wt.c1' },
@@ -88,15 +103,16 @@ export const MEDIA = {
 }
 
 // Все страницы готовой книги (без размытия). Лица меняются там, где есть разметка (см. gen.ts).
-export function bookPages(p: Product, g: Gender, age: Age): string[] {
+export function bookPages(p: Product, g: Gender, age: Age, story?: Story): string[] {
   if (p === 'damu') return previewPages(p, g, age).filter((x) => !x.locked).map((x) => x.src)
-  const book = BOOKS[p][g]
+  const book = bookOf(p, g, story)
   return [m(book.cover), ...book.pages.map(m)]
 }
 
 // Как рисуем название на обложке (см. book.ts и .ct-* в CSS).
-export function coverStyle(p: Product, g: Gender): 'gold' | 'blue' | 'purple' | 'damu' {
+export function coverStyle(p: Product, g: Gender, story?: Story): 'gold' | 'blue' | 'purple' | 'damu' {
   if (p === 'damu') return 'damu'
   if (g === 'boy') return 'blue'
+  if (story === 'aidai') return 'purple'
   return p === 'ertegi' ? 'gold' : 'purple'
 }

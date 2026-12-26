@@ -49,7 +49,10 @@ BOY.forEach((h, i) => {
   PAGES[`szc_${i + 1}`] = P(`szc_${i + 1}`, h)
   PAGES[`szl_${i + 1}`] = P(`szl_${i + 1}`, h, 'line')
 })
-GIRL_BQ.forEach((h, i) => { PAGES[`bqg_${i + 2}`] = P(`bqg_${i + 2}`, h, 'line') })
+GIRL_BQ.forEach((h, i) => {
+  PAGES[`bqg_${i + 2}`] = P(`bqg_${i + 2}`, h, 'line')
+  PAGES[`aidai_${i + 1}`] = P(`aidai_${i + 1}`, h.replace('goggles', 'sunglasses'))
+})
 
 const prompt = (t: Tpl) => t.style === 'line'
   ? `Image 1 is a crop of a black-and-white children's coloring book page (clean black outline drawing on white, no color) showing ${t.hint}. ` +
