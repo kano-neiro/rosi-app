@@ -1,5 +1,6 @@
 // Higgsfield: face templates, prompts and API calls.
 import type { Env } from './env'
+import { HEROES } from '../../src/heroes'
 
 export const API = 'https://api.higgsfield.ai'
 const ORIGINS = ['https://kano-neiro.github.io']
@@ -106,6 +107,68 @@ const prompt = (t: Tpl) => t.style === 'line'
     `Paint the new face in exactly the same soft painterly illustration style, lighting and colors as image 1, so it looks like part of the original artwork. ` +
     `Keep everything else in image 1 unchanged: the hairstyle shape, crown or hat and hair accessories, clothes, toys, hands, background, pose, head angle, head size and position, framing. ` +
     `Return the whole image 1 with the same composition, only the face changed. No text.`
+
+// ---- whole-figure swap (v2) ----
+// 1) a character sheet: the child from the photo drawn in the book's style, with their own hair,
+//    head and build (shown to the mom in the preview); 2) every page: the crop around the hero is
+//    redrawn with the whole child replaced (head, hair, face, body), clothes and scene kept.
+// The server and the app then fit the result back onto the page (src/fit.ts).
+const heroHint = (h: string) => h.replace(/curly-haired /g, '').replace(/ (and|with) long wavy hair/g, '').replace(/\s+/g, ' ')
+
+const SHEET = `Image 1 is a photo of a real child. Image 2 is a page from a children's storybook, only for the art style. ` +
+  `Create a clean character reference sheet of the child from image 1 drawn in exactly the art style of image 2 ` +
+  `(the same soft painterly storybook rendering, colors and lighting). On a plain light cream background show: ` +
+  `left, the child standing full body from the front; right, a large head-and-shoulders close-up from the front. ` +
+  `Copy the child from image 1 exactly: the same hairstyle, hair length, parting, bangs, hair texture and hair color; ` +
+  `the same head shape, face shape, eyes, eyebrows, nose, mouth, ears and skin tone; the same body build and body proportions for the age. ` +
+  `Plain white t-shirt and plain grey trousers. Neutral friendly expression. No text, no labels.`
+
+const pagePrompt = (t: Tpl, mirror: boolean) => {
+  const hint = heroHint(t.hint)
+  const keep = `Keep from image 1 exactly: the pose and gesture, the clothes and shoes, hats, crowns and hair accessories (now on the new hair), ` +
+    `the things in the hands, the position and size in the frame, all other people and animals, the lighting and everything around. `
+  const mir = mirror ? `Image 1 also shows the child's reflection in a mirror: redraw the reflection as the new child too, matching the pose. ` : ''
+  return t.style === 'line'
+    ? `Image 1 is a crop of a black-and-white children's coloring book page (clean black outlines on white, no color) showing ${hint}. ` +
+      `Image 2 is the character sheet of the new hero. Image 3 is a photo of the same real child. ` +
+      `Edit image 1: replace the whole child with the child from images 2 and 3: the same hairstyle, hair length, bangs and hair texture, ` +
+      `the same head shape, face, eyes, nose, mouth and ears, and the same body build and proportions. Keep the face clearly recognizable. ` +
+      `Remove the original child's hair completely; none of its outlines may remain. ` + keep + mir +
+      `Draw the new child as clean black outlines on white with the same line thickness and the same simple coloring-book style as image 1. ` +
+      `No color, no gray, no shading. Return the whole image 1 with the same composition and framing. No text.`
+    : `Image 1 is a crop of a painted children's storybook page showing ${hint}. ` +
+      `Image 2 is the character sheet of the new hero, drawn in this book's style. Image 3 is a photo of the same real child. ` +
+      `Edit image 1: replace the whole child with the child from images 2 and 3. Take from image 2 the complete head and hair: ` +
+      `the same hairstyle, hair length, bangs, hair texture and hair color, the same head shape, face, eyes, nose, mouth, ears and skin tone, ` +
+      `and the same body build and proportions. Use image 3 to keep the face clearly recognizable. ` +
+      `Remove the original child's hair completely; none of it may remain. ` + keep + mir +
+      `Paint the child in exactly the same soft storybook style as image 1, so it looks like part of the original artwork. ` +
+      `Background, furniture and objects stay unchanged. Return the whole image 1 with the same composition and framing. No text.`
+}
+
+async function generate(env: Env, body: Record<string, unknown>) {
+  const r = await hf(env, '/' + (env.MODEL || 'marketing-studio/image/sunburst'), {
+    method: 'POST', body: JSON.stringify({ resolution: '1k', quality: env.QUALITY || 'high', enhance_prompt: false, ...body }), headers: { 'Hf-Expires-After': EXPIRES },
+  })
+  const txt = await r.text()
+  if (!r.ok) throw new Error(`submit ${r.status}: ${txt.slice(0, 300)}`)
+  return (JSON.parse(txt) as { request_id: string }).request_id
+}
+
+/** The character sheet; `styleFace` is a painted page of the book, used only for the style. */
+export function submitSheet(env: Env, photoUrl: string, styleFace: string) {
+  return generate(env, { prompt: SHEET, image_urls: [photoUrl, new URL(`hz/${styleFace}.jpg`, env.SITE).toString()], aspect_ratio: '4:3' })
+}
+
+export function submitPage(env: Env, face: string, photoUrl: string, sheetUrl: string) {
+  const h = HEROES[face]
+  return generate(env, {
+    prompt: pagePrompt(PAGES[face], !!h.mirror),
+    image_urls: [new URL(`hz/${face}.jpg`, env.SITE).toString(), sheetUrl, photoUrl],
+    aspect_ratio: h.ar,
+  })
+}
+export const isPainted = (face: string) => PAGES[face]?.style === 'paint'
 
 export const hf = (env: Env, path: string, init: RequestInit = {}) =>
   fetch(API + path, { ...init, headers: { Authorization: `Key ${env.HF_KEY}`, 'Content-Type': 'application/json', ...(init.headers || {}) } })

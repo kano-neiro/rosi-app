@@ -2,11 +2,15 @@
 // A cron tick (every minute) and the app's own status checks both move an order forward.
 // When a book is ready the PDF goes straight to the user's Telegram chat.
 import type { Env } from './env'
-import { PAGES, status, submit } from './hf'
+import { isPainted, PAGES, status, submit, submitPage, submitSheet } from './hf'
 import { FACES } from '../../src/faces'
+import { HEROES } from '../../src/heroes'
+import { align, buildMask } from '../../src/fit'
+import { deflate, pngGray } from './png'
 import { MASKS } from './masks'
 import { buildPdf, jpeg, png } from './pdf'
 import type { Placement, PdfImage } from './pdf'
+import type { Gray } from '../../src/fit'
 import { appButton, sendPdfDoc, tgCall } from './tgapi'
 import { admins, PICKUP } from './tgapi'
 import { checkoutPaid } from './pay'
@@ -14,9 +18,12 @@ import { checkoutPaid } from './pay'
 export type Kind = 'preview' | 'book'
 export type Status = 'unpaid' | 'drawing' | 'sending' | 'ready' | 'failed'
 export type PageState = { src: string; face?: string; job?: string; url?: string; tries: number; state: 'none' | 'wait' | 'done' | 'fail'; err?: string }
+/** v2 (whole-figure swap): the character sheet every page is drawn from. */
+export type SheetState = { job?: string; url?: string; tries: number; state: 'wait' | 'done' | 'fail'; style: string; err?: string }
 export type OrderData = {
   product: string; gender: string; title: string; nom: string; lang: string
   photo: string; pages: PageState[]; from?: string
+  v?: 2; sheet?: SheetState
   title_layer?: { w: number; h: number }; text_pack?: boolean; format?: 'pdf' | 'print'; delivery?: Record<string, unknown>; admin_sent?: boolean; cust_sent?: boolean; stage?: Stage; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; starts?: number; err?: string
   checkout?: string; pay_url?: string; amount?: number; paid?: { at: number; by: string }; pay_checked?: number
 }
@@ -83,6 +90,7 @@ export const publicOrder = (o: Order) => ({
   id: o.id, kind: o.kind, status: o.status, created: o.created,
   product: o.data.product, gender: o.data.gender, title: o.data.title, nom: o.data.nom,
   pages: o.data.pages.map((p) => ({ src: p.src, job: p.state === 'done' ? p.job : undefined, state: p.state })),
+  v: o.data.v, sheet: o.data.sheet?.state === 'done' ? o.data.sheet.job : undefined,
   done: o.data.pages.filter((p) => p.state !== 'wait').length, total: o.data.pages.length,
   pdf: !!o.data.file_id && o.data.format !== 'print', err: o.data.err,
   format: o.data.format, stage: o.data.format === 'print' ? o.data.stage || 'accepted' : undefined,
@@ -90,15 +98,17 @@ export const publicOrder = (o: Order) => ({
 
 const L = (o: Order, kk: string, ru: string) => (o.data.lang === 'ru' ? ru : kk)
 
-/** Starts the page jobs. Pages already drawn in `reuse` (the preview) are copied. */
-export async function startPages(env: Env, srcs: string[], photo: string, reuse?: PageState[], submitNow = true) {
+/** Starts the page jobs. Pages already drawn in `reuse` (the preview) are copied.
+ * v2: pages wait for the character sheet; advance() submits them once it is drawn. */
+export async function startPages(env: Env, srcs: string[], photo: string, reuse?: PageState[], submitNow = true, v2 = false) {
   const pages: PageState[] = srcs.map((src) => {
     const face = FACES[src]?.id
     const old = reuse?.find((p) => p.src === src && (p.state === 'done' || p.state === 'wait'))
     if (old) return { ...old }
-    return { src, face: face && PAGES[face] ? face : undefined, tries: 0, state: face && PAGES[face] ? 'wait' : 'none' }
+    const ok = !!face && !!PAGES[face] && (!v2 || !!HEROES[face])
+    return { src, face: ok ? face : undefined, tries: 0, state: ok ? 'wait' : 'none' }
   })
-  if (!submitNow) return pages // drawn after payment: advance() submits pages without a job
+  if (!submitNow || v2) return pages // drawn after payment (or after the sheet): advance() submits pages without a job
   await Promise.all(pages.map(async (p) => {
     if (p.state !== 'wait' || p.job) return
     try { p.job = await submit(env, p.face!, photo); p.tries = 1 } catch (e) { p.err = String(e).slice(0, 120); p.tries = 1 }
@@ -106,17 +116,54 @@ export async function startPages(env: Env, srcs: string[], photo: string, reuse?
   return pages
 }
 
+/** v2: a new character sheet, styled after the first painted page of the book. */
+export function newSheet(pages: PageState[]): SheetState {
+  const faces = pages.map((p) => FACES[p.src]?.id).filter((f): f is string => !!f && !!HEROES[f])
+  return { tries: 0, state: 'wait', style: faces.find(isPainted) || faces[0] || 'day_cover' }
+}
+
+/** v2: submits (or resubmits) the sheet; true if a request was made. */
+async function sheetStep(env: Env, o: Order): Promise<number> {
+  const s = o.data.sheet!
+  if (s.state !== 'wait') return 0
+  if (!s.job) {
+    if (s.tries >= 3) { s.state = 'fail'; return 0 }
+    s.tries++
+    try { s.job = await submitSheet(env, o.data.photo, s.style) } catch (e) { s.err = String(e).slice(0, 120) }
+    return 1
+  }
+  let st
+  try { st = await status(env, s.job) } catch { return 1 }
+  if (st.status === 'completed' && st.images?.[0]?.url) { s.state = 'done'; s.url = st.images[0].url }
+  else if (['failed', 'nsfw', 'canceled'].includes(st.status)) {
+    if (st.status === 'nsfw') s.err = 'nsfw'
+    s.job = undefined
+    if (s.tries >= 3) s.state = 'fail'
+  }
+  return 1
+}
+
 /** One step forward: check page jobs, retry failures, finish the order. Returns subrequests used. */
 export async function advance(env: Env, o: Order, budget = 40): Promise<number> {
   if (o.status !== 'drawing') return 0
   let used = 0
   let changed = false
+  const v2 = o.data.v === 2
+  const sheet = o.data.sheet
+  if (v2 && sheet && o.data.pages.some((p) => p.state === 'wait' && !p.job)) {
+    const was = JSON.stringify(sheet)
+    used += await sheetStep(env, o)
+    if (JSON.stringify(sheet) !== was) changed = true
+    if (sheet.state === 'fail') for (const p of o.data.pages) if (p.state === 'wait' && !p.job) { p.state = 'fail'; p.err = sheet.err === 'nsfw' ? 'nsfw' : p.err }
+  }
+  const redo = (p: PageState) => v2 ? submitPage(env, p.face!, o.data.photo, sheet!.url!) : submit(env, p.face!, o.data.photo)
   for (const p of o.data.pages) {
     if (p.state !== 'wait' || used >= budget - 2) continue
     if (!p.job) {
-      // submit failed earlier: try again
+      if (v2 && sheet?.state !== 'done') continue // waits for the character sheet
+      // first submit (v2, deferred books) or a submit that failed earlier
       if (p.tries >= 3) { p.state = 'fail'; changed = true; continue }
-      try { p.job = await submit(env, p.face!, o.data.photo); p.tries++; changed = true } catch { p.tries++ ; changed = true }
+      try { p.job = await redo(p); p.tries++; changed = true } catch (e) { p.err = String(e).slice(0, 120); p.tries++; changed = true }
       used++; continue
     }
     let st
@@ -126,7 +173,7 @@ export async function advance(env: Env, o: Order, budget = 40): Promise<number> 
       changed = true
       if (st.status === 'nsfw') p.err = 'nsfw'
       if (p.tries >= 3) { p.state = 'fail'; continue }
-      try { p.job = await submit(env, p.face!, o.data.photo); p.tries++ } catch { p.job = undefined; p.tries++ }
+      try { p.job = await redo(p); p.tries++ } catch { p.job = undefined; p.tries++ }
       used++
     }
   }
@@ -180,6 +227,24 @@ const maskFor = (id: string) => {
   return maskCache.get(id)!
 }
 
+const refCache = new Map<string, Promise<Gray>>()
+
+/** v2: the redrawn crop, fitted onto the page (A4 points) with a soft mask. */
+async function fitted(env: Env, get: (u: string) => Promise<Uint8Array>, face: string, url: string, base: PdfImage, W = 595.28, H = 841.89): Promise<Placement> {
+  const hero = HEROES[face]
+  if (!refCache.has(face)) refCache.set(face, get(new URL(`hz/${face}_g.png`, env.SITE).toString()).then(pngGray).catch((e) => { refCache.delete(face); throw e }))
+  const bytes = await get(url)
+  const img = png(bytes)
+  const [O, G] = await Promise.all([refCache.get(face)!, pngGray(bytes)])
+  const fit = align(O, G, hero, img.w, img.h)
+  const mask = buildMask(O, G, hero, fit, img.w, img.h)
+  img.smask = { w: mask.w, h: mask.h, filter: 'FlateDecode', colors: 1, parts: [await deflate(mask.d)] }
+  // crop boxes are in page px of a 720-wide page
+  const kx = W / 720, ky = H / (base.h * 720 / base.w)
+  const [cx, cy] = hero.crop
+  return { img, x: 0, y: 0, w: 0, h: 0, m: [kx * img.w / fit.sx, 0, 0, ky * img.h / fit.sy, kx * (cx - fit.tx / fit.sx), H - ky * cy - ky * (img.h - fit.ty) / fit.sy] }
+}
+
 /** Builds the A4 PDF (page + new face with a soft oval mask + cover title) and sends it to the chat. */
 async function deliver(env: Env, o: Order): Promise<number> {
   const W = 595.28, H = 841.89
@@ -204,7 +269,12 @@ async function deliver(env: Env, o: Order): Promise<number> {
     const k = W / base.w, ky = H / base.h
     const pl: Placement[] = [{ img: base, x: 0, y: 0, w: W, h: H }]
     const f = FACES[p.src]
-    if (f && p.state === 'done' && p.url) {
+    if (o.data.v === 2) {
+      // fitting decodes pictures: if building died twice (CPU limit), send the book without the new hero rather than nothing
+      if (p.face && HEROES[p.face] && p.state === 'done' && p.url && (o.data.starts || 0) <= 2) {
+        try { pl.push(await fitted(env, get, p.face, p.url, base, W, H)) } catch (e) { console.log('hero skipped', p.src, String(e)) }
+      }
+    } else if (f && p.state === 'done' && p.url) {
       try {
         const face = png(await get(p.url))
         face.smask = maskFor(f.id)

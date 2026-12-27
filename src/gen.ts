@@ -7,6 +7,8 @@ export const API_BASE: string = (import.meta as unknown as { env: Record<string,
 
 import { FACES } from './faces'
 import type { Face } from './faces'
+import { HEROES } from './heroes'
+import { align, buildMask, toGray } from './fit'
 
 const fileOf = (src: string) => src.split('/').pop() || ''
 export const faceFor = (src: string): Face | undefined => FACES[fileOf(src)]
@@ -45,6 +47,54 @@ export async function compose(pageSrc: string, result: Blob) {
   fx.restore()
   ctx.drawImage(f, Math.round(x * k), Math.round(y * k))
   return c.toDataURL('image/jpeg', 0.88)
+}
+
+/** v2: the whole child redrawn in a crop around them; fitted onto the page with a soft mask (src/fit.ts). */
+export async function compose2(pageSrc: string, result: Blob) {
+  const id = faceFor(pageSrc)?.id || ''
+  const hero = HEROES[id]
+  if (!hero) throw new Error('no hero ' + id)
+  const url = URL.createObjectURL(result)
+  const [page, gen, ref] = await Promise.all([loadImg(pageSrc), loadImg(url), loadImg(`./hz/${id}_g.png`)])
+  URL.revokeObjectURL(url)
+  const pixels = (img: HTMLImageElement) => {
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight
+    const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(img, 0, 0)
+    return { c, d: x.getImageData(0, 0, c.width, c.height).data }
+  }
+  const g = pixels(gen), o = pixels(ref)
+  const gw = g.c.width, gh = g.c.height
+  const G = toGray(g.d, gw, gh, 4), O = toGray(o.d, o.c.width, o.c.height, 4)
+  const fit = align(O, G, hero, gw, gh)
+  const mask = buildMask(O, G, hero, fit, gw, gh)
+  // the redrawn crop with the mask as its alpha
+  const mc = document.createElement('canvas'); mc.width = mask.w; mc.height = mask.h
+  const mx = mc.getContext('2d')!, md = mx.createImageData(mask.w, mask.h)
+  for (let i = 0; i < mask.d.length; i++) md.data[i * 4 + 3] = mask.d[i]
+  mx.putImageData(md, 0, 0)
+  const gx = g.c.getContext('2d')!
+  gx.globalCompositeOperation = 'destination-in'
+  gx.imageSmoothingQuality = 'high'
+  gx.drawImage(mc, 0, 0, gw, gh)
+  const c = document.createElement('canvas'); c.width = page.naturalWidth; c.height = page.naturalHeight
+  const ctx = c.getContext('2d')!
+  ctx.drawImage(page, 0, 0)
+  const k = page.naturalWidth / 720, [cx, cy] = hero.crop
+  ctx.imageSmoothingQuality = 'high'
+  ctx.setTransform(k / fit.sx, 0, 0, k / fit.sy, k * (cx - fit.tx / fit.sx), k * (cy - fit.ty / fit.sy))
+  ctx.drawImage(g.c, 0, 0)
+  return c.toDataURL('image/jpeg', 0.9)
+}
+
+/** A picture from the server as a JPEG data URL, at most `max` px wide. */
+export async function toDataUrl(result: Blob, max = 900) {
+  const url = URL.createObjectURL(result)
+  const img = await loadImg(url)
+  URL.revokeObjectURL(url)
+  const k = Math.min(1, max / img.naturalWidth)
+  const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k)
+  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+  return c.toDataURL('image/jpeg', 0.86)
 }
 
 export function dataUrlToBlob(d: string) {

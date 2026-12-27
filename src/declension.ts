@@ -38,8 +38,11 @@ export function capitalize(s: string): string {
 }
 
 export function declineName(raw: string): NameForms {
-  const nom = capitalize(raw)
+  let nom = capitalize(raw)
   if (!nom) return { nom: '', gen: '', dat: '', acc: '' }
+  // a mom may type the name already with -ның/-нің ("Жасминнің"): take the name itself
+  const m = nom.match(/^(.{3,}?)(ның|нің|дың|дің|тың|тің)$/i)
+  if (m && declineName(m[1]).gen.toLowerCase() === nom.toLowerCase()) nom = capitalize(m[1])
   const f = isFront(nom)
   const k = lastKind(nom)
   const gen = nom + (k === 'vowel' || k === 'nasal' ? (f ? 'нің' : 'ның') : k === 'sonor' ? (f ? 'дің' : 'дың') : f ? 'тің' : 'тың')

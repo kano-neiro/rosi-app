@@ -13,7 +13,7 @@ import { haptic, startParam, tg } from './tg'
 import * as music from './music'
 import { canSwap, dataUrlToBlob, sendPdf as sendPdfToChat } from './gen'
 import type { SwapError } from './gen'
-import { composeDone, createOrder, fetchOrder, fetchOrders, openPay, pageSrc, payOrders, resendPdf, testPrice } from './api'
+import { composeDone, createOrder, fetchOrder, fetchOrders, openPay, pageSrc, payOrders, resendPdf, SHEET, testPrice } from './api'
 import type { ServerOrder } from './api'
 import { getPage, savePage, deleteBook } from './store'
 import { burnCover, coverRibbon, makePdf, titleLayer } from './book'
@@ -1105,6 +1105,12 @@ function Preview({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
         ))}
       </div>
       <div className="pcount">{t('pv.page', { n: idx + 1, total: pages.length })}</div>
+      {!noPreview && s.gen[SHEET] && (
+        <div className="pv-sheet fade-up">
+          <img src={s.gen[SHEET]} alt="" />
+          <div><b>{t('pv.sheetTitle')}</b><span>{t('pv.sheet', { name: forms.nom })}</span></div>
+        </div>
+      )}
       {!isDamu && !noPreview && <div className="pv-once">{t('pv.once')}</div>}
     </div>
   )
@@ -1235,7 +1241,7 @@ async function finalPages(t: T, b: Book) {
     for (const src of b.pages || []) { const d = await getPage(b.id, src).catch(() => undefined); if (d) cached[src] = d }
     const o = await fetchOrder(b.serverId).catch(() => null)
     if (o) {
-      const fresh = await composeDone(o, cached).catch(() => ({} as Record<string, string>))
+      const fresh = await composeDone(o, cached, false).catch(() => ({} as Record<string, string>))
       for (const [src, d] of Object.entries(fresh)) { cached[src] = d; await savePage(b.id, src, d).catch(() => {}) }
     }
     for (const src of b.pages || []) out.push(cached[src] || src)

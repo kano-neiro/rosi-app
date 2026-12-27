@@ -1,6 +1,7 @@
 // A tiny PDF writer that never decodes images, so it fits in the Worker CPU budget.
 // JPEG goes in as DCTDecode, PNG (8-bit RGB/gray, not interlaced) goes in as its own
-// zlib stream with the PNG predictor. A grayscale JPEG can be attached as a soft mask.
+// zlib stream with the PNG predictor. A grayscale JPEG or a raw zlib gray image can be attached
+// as a soft mask (its size may differ from the image: both cover the same unit square).
 
 export type PdfImage = {
   w: number; h: number
@@ -10,7 +11,8 @@ export type PdfImage = {
   parms?: string
   smask?: PdfImage
 }
-export type Placement = { img: PdfImage; x: number; y: number; w: number; h: number }
+/** x, y, w, h in points; or `m`, a full image matrix (a b c d e f), for a placement that is not a plain box. */
+export type Placement = { img: PdfImage; x: number; y: number; w: number; h: number; m?: number[] }
 
 export function jpeg(b: Uint8Array): PdfImage {
   let p = 2
@@ -68,7 +70,7 @@ export function buildPdf(pages: Placement[][], W = 595.28, H = 841.89): Blob {
   for (const pg of pages) {
     const id = next++, content = next++
     pageIds.push(id)
-    const body = pg.map((pl, i) => `q ${pl.w.toFixed(2)} 0 0 ${pl.h.toFixed(2)} ${pl.x.toFixed(2)} ${pl.y.toFixed(2)} cm /Im${i} Do Q`).join('\n')
+    const body = pg.map((pl, i) => `q ${(pl.m || [pl.w, 0, 0, pl.h, pl.x, pl.y]).map((v) => v.toFixed(3)).join(' ')} cm /Im${i} Do Q`).join('\n')
     const res = pg.map((pl, i) => `/Im${i} ${ids.get(pl.img)} 0 R`).join(' ')
     pageObjs.push({ id, content, body, res })
   }

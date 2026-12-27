@@ -1,5 +1,5 @@
 // Orders on our server: they keep drawing when the app is closed, and the PDF goes to the chat.
-import { API_BASE, compose, faceFor } from './gen'
+import { API_BASE, compose, compose2, faceFor, toDataUrl } from './gen'
 import type { SwapError } from './gen'
 import { tg } from './tg'
 
@@ -21,6 +21,7 @@ export type ServerOrder = {
   product: string; gender: string; title: string; nom: string
   pages: ServerPage[]; done: number; total: number; pdf: boolean; err?: string
   format?: 'pdf' | 'print'; stage?: 'accepted' | 'printing' | 'shipping' | 'delivered'
+  v?: 2; sheet?: string // v2: the whole child is redrawn; `sheet` is the job of their character sheet
 }
 
 export async function createOrder(fd: FormData): Promise<ServerOrder> {
@@ -65,16 +66,28 @@ export async function resendPdf(id: string) {
 
 export const pageSrc = (file: string) => `./m/${file}`
 
-/** Finished pages of an order as full pages (data URLs), keyed by the app's page src. */
-export async function composeDone(o: ServerOrder, skip: Record<string, string> = {}) {
+/** Key of the character sheet (v2) in the map composeDone returns. */
+export const SHEET = 'sheet'
+
+/** Finished pages of an order as full pages (data URLs), keyed by the app's page src
+ * (plus the character sheet under SHEET for v2 orders). */
+export async function composeDone(o: ServerOrder, skip: Record<string, string> = {}, sheet = true) {
   const out: Record<string, string> = {}
-  await Promise.all(o.pages.map(async (p) => {
+  const tasks = o.pages.map(async (p) => {
     const src = pageSrc(p.src)
     if (p.state !== 'done' || !p.job || !faceFor(src) || skip[src]) return
     const r = await fetch(`${API_BASE}/img/${p.job}`, { cache: 'no-store' }).catch(() => null)
     if (!r || !r.ok) return
-    out[src] = await compose(src, await r.blob())
-  }))
+    const blob = await r.blob()
+    out[src] = o.v === 2 ? await compose2(src, blob).catch((e) => { console.log('compose2', String(e)); return '' }) : await compose(src, blob)
+    if (!out[src]) delete out[src]
+  })
+  if (sheet && o.v === 2 && o.sheet) tasks.push((async () => {
+    const r = await fetch(`${API_BASE}/img/${o.sheet}`, { cache: 'no-store' }).catch(() => null)
+    if (r?.ok) out[SHEET] = await toDataUrl(await r.blob()).catch(() => '')
+    if (!out[SHEET]) delete out[SHEET]
+  })())
+  await Promise.all(tasks)
   return out
 }
 

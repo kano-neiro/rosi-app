@@ -15,11 +15,11 @@
 //
 // Who is who: a Telegram user (checked initData) or, outside Telegram, a random client id.
 import type { Env } from './env'
-import { MAX_PHOTO, PAGES, status, submit, uploadPhoto } from './hf'
+import { MAX_PHOTO, PAGES, status, submit, submitSheet, uploadPhoto } from './hf'
 import { admins, appButton, ensureHook, hmac, PICKUP, tgCall, validInitData } from './tgapi'
-import { advance, countToday, getOrder, listOrders, ordersByCheckout, publicOrder, putAsset, resend, saveOrder, stageText, startPaid, startPages, tick } from './orders'
+import { advance, countToday, getOrder, listOrders, newSheet, ordersByCheckout, publicOrder, putAsset, resend, saveOrder, stageText, startPaid, startPages, tick } from './orders'
 import { amountFor, checkoutPaid, createCheckout, payEnabled, validHook } from './pay'
-import type { Kind, Order, Stage } from './orders'
+import type { Kind, Order, SheetState, Stage } from './orders'
 
 const ORIGINS = ['https://kano-neiro.github.io']
 const UUID = /^[0-9a-f-]{36}$/i
@@ -106,12 +106,18 @@ async function createOrder(req: Request, env: Env, me: Me) {
   const srcs = str(f, 'pages', 600).split(',').map((s) => s.split('/').pop() || '').filter((s) => PAGE.test(s)).slice(0, 14)
   if (!srcs.length) return json(req, { error: 'pages' }, 400)
 
+  // v2 = the whole child is redrawn (head, hair, body), not only the face: the owners first
+  const v2 = admin || env.SWAP_V2 === '1'
   let photo = ''
-  let reuse
+  let reuse, prevSheet: SheetState | undefined
   const from = str(f, 'from')
   if (from) {
     const prev = await getOrder(env, from)
-    if (prev && prev.uid === me.uid) { photo = prev.data.photo; reuse = prev.data.pages }
+    if (prev && prev.uid === me.uid) {
+      photo = prev.data.photo
+      // pages of the other method don't mix into one book
+      if ((prev.data.v === 2) === v2) { reuse = prev.data.pages; prevSheet = prev.data.sheet }
+    }
   }
   if (!photo) {
     const file = f.get('photo')
@@ -120,16 +126,23 @@ async function createOrder(req: Request, env: Env, me: Me) {
   }
   // a book is drawn only after payment (the app sends pay=2 and then calls /pay)
   const deferred = kind === 'book' && (str(f, 'pay', 4) === '2' || payEnabled(env))
-  const pages = await startPages(env, srcs, photo, reuse, !deferred)
+  const pages = await startPages(env, srcs, photo, reuse, !deferred, v2)
   // a tester's book keeps the faces of the preview and leaves the other pages as they are: tests stay cheap
   if (kind === 'book' && admin) for (const p of pages) if (p.state === 'wait' && !p.job) { p.state = 'none'; p.face = undefined }
-  if (!deferred && pages.every((p) => p.face && !p.job && p.state === 'wait')) return json(req, { error: 'upstream' }, 502)
+  let sheet: SheetState | undefined
+  if (v2) {
+    sheet = prevSheet && prevSheet.state !== 'fail' ? { ...prevSheet } : newSheet(pages)
+    if (!deferred && sheet.state === 'wait' && !sheet.job && pages.some((p) => p.state === 'wait' && !p.job)) {
+      try { sheet.job = await submitSheet(env, photo, sheet.style); sheet.tries = 1 } catch { return json(req, { error: 'upstream' }, 502) }
+    }
+  } else if (!deferred && pages.every((p) => p.face && !p.job && p.state === 'wait')) return json(req, { error: 'upstream' }, 502)
 
   const o: Order = {
     id: crypto.randomUUID(), uid: me.uid, chat: me.chat, kind, status: deferred ? 'unpaid' : 'drawing', created: Date.now(), updated: Date.now(),
     data: {
       product: str(f, 'product', 20), gender: str(f, 'gender', 10), title: str(f, 'title', 80), nom: str(f, 'nom', 40),
       lang: str(f, 'lang', 4) === 'ru' ? 'ru' : 'kk', photo, pages, from: from || undefined, seen: Date.now(),
+      ...(v2 ? { v: 2 as const, sheet } : {}),
     },
   }
   const rgb = f.get('title_rgb'), mask = f.get('title_mask')
