@@ -270,7 +270,8 @@ export function align(O: Gray, G: Gray, hero: Hero, gw: number, gh: number): Fit
  * picture much, and the hero (with a little room) must still be inside the redrawn picture.
  */
 export function fitOk(f: Fit, hero: Hero, gw: number, gh: number): boolean {
-  if (!(f.err < 0.2)) return false
+  // a mirror reflection is redrawn too, which leaves more of the picture different
+  if (!(f.err < (hero.mirror ? 0.3 : 0.2))) return false
   const cw = hero.crop[2], ch = hero.crop[3]
   const rx = f.sx * cw / gw, ry = f.sy * ch / gh
   if (Math.abs(rx - 1) > 0.25 || Math.abs(ry - 1) > 0.25 || Math.abs(rx / ry - 1) > 0.1) return false
