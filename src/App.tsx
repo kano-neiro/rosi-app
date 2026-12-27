@@ -236,12 +236,10 @@ export default function App() {
 
   // books drawn on the server: keep their progress fresh, tell when one is ready
   const sBooks = useRef(s.books); sBooks.current = s.books
-  const previews = useRef<ServerOrder[]>([])
   const lang = useRef(s.lang); lang.current = s.lang
   const syncBooks = async () => {
     const list = await fetchOrders()
     if (!list) return
-    previews.current = list.filter((o) => o.kind === 'preview' && o.status !== 'failed')
     const books = list.filter((o) => o.kind === 'book')
     let readyNow = false
     setS((o) => {
@@ -394,7 +392,7 @@ export default function App() {
   /* ---------- 6. Waiting ---------- */
   if (s.screen === 'waiting') {
     body = <Waiting t={t} s={s} forms={forms} onOrder={(id, key) => up({ previewOrder: id, previewFor: key })}
-      onUsed={(o) => { showToast(t('pv.onceToast')); setS((x) => ({ ...x, previewOrder: o.id, previewFor: 'used', gender: (o.gender as Gender) || x.gender, name: o.nom || x.name, formsOverride: null })) }}
+      onUsed={() => { setS((x) => ({ ...x, previewOrder: null, previewFor: 'none', gen: {}, screen: 'preview' })) }}
       onDone={(gen) => { haptic.ok(); setS((o) => ({ ...o, gen: gen || o.gen, screen: 'preview' })) }}
       onFail={() => { haptic.err(); setS((o) => ({ ...o, redos: Math.min(FREE_REDOS, o.redos + 1) })) }} onNewPhoto={() => go('photo')} />
   }
@@ -519,7 +517,7 @@ export default function App() {
           if (s.format === 'print') {
             fd.append('delivery', JSON.stringify({ ...s.delivery, bundle: s.bundle, total: orderTotal(s) }))
           }
-          if (s.previewOrder) fd.append('from', s.previewOrder)
+          if (s.previewOrder && s.previewFor === previewKey({ ...s, product: main })) fd.append('from', s.previewOrder)
           else fd.append('photo', dataUrlToBlob(s.photo!), 'photo.jpg')
           if (st !== 'damu') {
             const tl = await titleLayer(st, title, coverRibbon(st, forms.nom, latinName(forms.nom)))
@@ -610,14 +608,6 @@ export default function App() {
             <p>{sheetTale && t(`sh.${sheet}.${sheetTale.id}`) !== `sh.${sheet}.${sheetTale.id}` ? t(`sh.${sheet}.${sheetTale.id}`) : t(`sh.${sheet}`)}</p>
             <button className="main-btn" onClick={() => {
               haptic.tap(); const p = sheet; setSheet(null)
-              const used = previews.current.find((x) => x.product === p)
-              if (used) {
-                // one free preview per account: show the one already made
-                showToast(t('pv.onceToast'))
-                setS((o) => ({ ...o, product: p, gender: (used.gender as Gender) || o.gender, story: { ...o.story, [p]: storyOfPages(used.pages.map((x) => x.src)) || o.story?.[p] }, name: used.nom || o.name, formsOverride: null, age: null,
-                  previewOrder: used.id, previewFor: 'used', gen: {}, screen: 'waiting', history: [...o.history, o.screen] }))
-                return
-              }
               setS((o) => ({ ...o, product: p, age: o.product === p ? o.age : null, previewOrder: o.product === p ? o.previewOrder : null, gen: o.product === p ? o.gen : {}, screen: p === 'damu' ? 'age' : 'name', history: [...o.history, o.screen] }))
             }}>{t('sh.cta')}</button>
           </div>
@@ -921,10 +911,10 @@ function BookDraw() {
   )
 }
 
-const previewKey = (s: State) => `${s.product}|${s.gender}|${s.photo?.length || 0}|${(s.photo || '').slice(-40)}`
+const previewKey = (s: State) => `${s.product}|${s.story?.[s.product || 'ertegi'] || ''}|${s.gender}|${s.photo?.length || 0}|${(s.photo || '').slice(-40)}`
 
 function Waiting({ t, s, forms, onOrder, onUsed, onDone, onFail, onNewPhoto }: {
-  t: T; s: State; forms: NameForms; onOrder: (id: string, key: string) => void; onUsed: (o: ServerOrder) => void; onDone: (gen?: Record<string, string>) => void; onFail: () => void; onNewPhoto: () => void
+  t: T; s: State; forms: NameForms; onOrder: (id: string, key: string) => void; onUsed: () => void; onDone: (gen?: Record<string, string>) => void; onFail: () => void; onNewPhoto: () => void
 }) {
   const [p, setP] = useState(0)
   const [err, setErr] = useState<SwapError | null>(null)
@@ -932,7 +922,7 @@ function Waiting({ t, s, forms, onOrder, onUsed, onDone, onFail, onNewPhoto }: {
   useEffect(() => {
     const prev = previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34', s.story?.[s.product || 'ertegi'])
     const srcs = prev.filter((x) => !x.locked).map((x) => x.src)
-    const real = (!!s.photo || s.previewFor === 'used') && canSwap(srcs)
+    const real = !!s.photo && canSwap(srcs)
     const D = real ? 80000 : 9000
     let real_k = 0, stopped = false
     setErr(null); setP(0)
@@ -948,7 +938,7 @@ function Waiting({ t, s, forms, onOrder, onUsed, onDone, onFail, onNewPhoto }: {
       (async () => {
         // the drawing happens on the server: reopening the app picks up the same order
         const key = previewKey(s)
-        let oid = s.previewOrder && ((s.previewFor === key && run === 0) || s.previewFor === 'used') ? s.previewOrder : null
+        let oid = s.previewOrder && s.previewFor === key && run === 0 ? s.previewOrder : null
         if (!oid) {
           const fd = new FormData()
           fd.append('kind', 'preview'); fd.append('product', s.product || 'ertegi'); fd.append('gender', s.gender || 'girl')
@@ -959,9 +949,11 @@ function Waiting({ t, s, forms, onOrder, onUsed, onDone, onFail, onNewPhoto }: {
             const o = await createOrder(fd)
             oid = o.id; onOrder(o.id, key)
           } catch (e) {
-            const u = (e as { used?: ServerOrder })?.used
-            if (!u) throw e
-            oid = u.id; onUsed(u)
+            // the free preview of this product was spent earlier: no new drawing now,
+            // the book is drawn with THIS photo after payment
+            if (!(e as { used?: ServerOrder })?.used) throw e
+            stopped = true; clearInterval(id); onUsed()
+            return
           }
         } else start = Date.now() - 20000
         for (let i = 0; i < 200 && !stopped; i++) {
@@ -1066,6 +1058,7 @@ function Preview({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
   const product = s.product || 'ertegi'
   const title = t(coverTitleKey(product, s.gender || 'girl', s.story?.[product]), { gen: forms.gen })
   const isDamu = product === 'damu'
+  const noPreview = !isDamu && s.previewFor === 'none'
   const cstyle = coverStyle(product, s.gender || 'girl', s.story?.[product])
   // open pages with the child's name printed in the story text
   const [named, setNamed] = useState<Record<string, string>>({})
@@ -1080,8 +1073,20 @@ function Preview({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
   return (
     <div className="preview">
       <Sparkles />
-      <h1 className="fade-up">{t('pv.title', { gen: forms.gen, name: forms.nom })}</h1>
-      <Razia text={t('pv.razia')} />
+      {noPreview ? (
+        <>
+          <h1 className="fade-up">{t('pv.noneTitle', { gen: forms.gen, name: forms.nom })}</h1>
+          <div className="pv-none fade-up">
+            {s.photo && <img src={s.photo} alt="" />}
+            <span>{t('pv.noneText', { gen: forms.gen, name: forms.nom })}</span>
+          </div>
+        </>
+      ) : (
+        <>
+          <h1 className="fade-up">{t('pv.title', { gen: forms.gen, name: forms.nom })}</h1>
+          <Razia text={t('pv.razia')} />
+        </>
+      )}
       <div className="pages" ref={ref} onScroll={onScroll}>
         {pages.map((pg, i) => (
           <div key={i} className={`page ${pg.locked ? 'locked' : ''}`}>
@@ -1100,7 +1105,7 @@ function Preview({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
         ))}
       </div>
       <div className="pcount">{t('pv.page', { n: idx + 1, total: pages.length })}</div>
-      {!isDamu && <div className="pv-once">{t('pv.once')}</div>}
+      {!isDamu && !noPreview && <div className="pv-once">{t('pv.once')}</div>}
     </div>
   )
 }

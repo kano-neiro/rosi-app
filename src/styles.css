@@ -519,3 +519,6 @@ p { margin: 0 0 12px; }
 /* welcome: shorter video so the steps are visible */
 .welcome .video-card { aspect-ratio: auto; height: min(46vh, 380px); }
 .welcome h1 { margin-top: 14px; margin-bottom: 8px; }
+
+.pv-none { display: flex; gap: 12px; align-items: center; background: #F3FAF6; border: 1px solid #D5EEE1; color: #24553F; border-radius: 18px; padding: 10px 12px; margin: 0 0 14px; font-size: 14px; line-height: 1.38; font-weight: 600; }
+.pv-none img { width: 58px; height: 58px; border-radius: 14px; object-fit: cover; border: 2px solid #fff; box-shadow: var(--shadow); flex-shrink: 0; }
