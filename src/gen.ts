@@ -7,7 +7,7 @@ export const API_BASE: string = (import.meta as unknown as { env: Record<string,
 
 import { FACES } from './faces'
 import type { Face } from './faces'
-import { HEROES } from './heroes'
+import { HEROES, HZ_V } from './heroes'
 import { align, buildMask, toGray } from './fit'
 
 const fileOf = (src: string) => src.split('/').pop() || ''
@@ -55,7 +55,7 @@ export async function compose2(pageSrc: string, result: Blob) {
   const hero = HEROES[id]
   if (!hero) throw new Error('no hero ' + id)
   const url = URL.createObjectURL(result)
-  const [page, gen, ref] = await Promise.all([loadImg(pageSrc), loadImg(url), loadImg(`./hz/${id}_g.png`)])
+  const [page, gen, ref] = await Promise.all([loadImg(pageSrc), loadImg(url), loadImg(`./hz/${id}_g.png?v=${HZ_V}`)])
   URL.revokeObjectURL(url)
   const pixels = (img: HTMLImageElement) => {
     const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight

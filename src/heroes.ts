@@ -77,3 +77,4 @@ export const HEROES: Record<string, Hero> = {
   ans_7: {crop: [180, 209, 350, 467], ar: "3:4", hero: [60, 56, 290, 411], keep: []},
   ans_8: {crop: [156, 269, 478, 637], ar: "3:4", hero: [64, 96, 414, 541], keep: [[-96, 543, 504, 656]]},
 }
+export const HZ_V = 'f0f30032'

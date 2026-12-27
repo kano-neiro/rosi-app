@@ -4,7 +4,7 @@
 import type { Env } from './env'
 import { isPainted, PAGES, status, submit, submitPage, submitSheet } from './hf'
 import { FACES } from '../../src/faces'
-import { HEROES } from '../../src/heroes'
+import { HEROES, HZ_V } from '../../src/heroes'
 import { align, buildMask } from '../../src/fit'
 import { deflate, pngGray } from './png'
 import { MASKS } from './masks'
@@ -235,7 +235,7 @@ const refCache = new Map<string, Promise<Gray>>()
 /** v2: the redrawn crop, fitted onto the page (A4 points) with a soft mask. */
 async function fitted(env: Env, get: (u: string) => Promise<Uint8Array>, face: string, url: string, base: PdfImage, W = 595.28, H = 841.89): Promise<Placement> {
   const hero = HEROES[face]
-  if (!refCache.has(face)) refCache.set(face, get(new URL(`hz/${face}_g.png`, env.SITE).toString()).then(pngGray).catch((e) => { refCache.delete(face); throw e }))
+  if (!refCache.has(face)) refCache.set(face, get(new URL(`hz/${face}_g.png?v=${HZ_V}`, env.SITE).toString()).then(pngGray).catch((e) => { refCache.delete(face); throw e }))
   const bytes = await get(url)
   const img = png(bytes)
   const [O, G] = await Promise.all([refCache.get(face)!, pngGray(bytes)])

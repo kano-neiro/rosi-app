@@ -1,6 +1,6 @@
 // Higgsfield: face templates, prompts and API calls.
 import type { Env } from './env'
-import { HEROES } from '../../src/heroes'
+import { HEROES, HZ_V } from '../../src/heroes'
 
 export const API = 'https://api.higgsfield.ai'
 const ORIGINS = ['https://kano-neiro.github.io']
@@ -157,14 +157,14 @@ async function generate(env: Env, body: Record<string, unknown>) {
 
 /** The character sheet; `styleFace` is a painted page of the book, used only for the style. */
 export function submitSheet(env: Env, photoUrl: string, styleFace: string) {
-  return generate(env, { prompt: SHEET, image_urls: [photoUrl, new URL(`hz/${styleFace}.jpg`, env.SITE).toString()], aspect_ratio: '4:3' })
+  return generate(env, { prompt: SHEET, image_urls: [photoUrl, new URL(`hz/${styleFace}.jpg?v=${HZ_V}`, env.SITE).toString()], aspect_ratio: '4:3' })
 }
 
 export function submitPage(env: Env, face: string, photoUrl: string, sheetUrl: string) {
   const h = HEROES[face]
   return generate(env, {
     prompt: pagePrompt(PAGES[face], !!h.mirror),
-    image_urls: [new URL(`hz/${face}.jpg`, env.SITE).toString(), sheetUrl, photoUrl],
+    image_urls: [new URL(`hz/${face}.jpg?v=${HZ_V}`, env.SITE).toString(), sheetUrl, photoUrl],
     aspect_ratio: h.ar,
   })
 }
