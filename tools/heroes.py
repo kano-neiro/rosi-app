@@ -14,27 +14,44 @@ REF = 384  # long side of the gray copy
 src = open('src/faces.ts').read()
 files = {m.group(2): m.group(1) for m in re.finditer(r"'([\w.]+)': \{ id: '(\w+)'", src)}
 
-def crop_for(h, W, H):
+def crop_for(h, W, H, lo=0, hi=None):
+    """The smallest box of an accepted aspect around the hero plus a margin, inside the page and,
+    where it fits, between lo and hi (text panels above and below: with text in the crop the model
+    tends to drop the text and re-lay the picture). The margin shrinks before the box crosses a panel."""
+    hi = H if hi is None else hi
     x0, y0, x1, y1 = h
-    m = round(0.10 * max(x1 - x0, y1 - y0) + 20)
-    bx0, by0, bx1, by1 = max(0, x0 - m), max(0, y0 - m), min(W, x1 + m), min(H, y1 + m)
-    bw, bh = bx1 - bx0, by1 - by0
-    best = None
-    for a, b in ARS:
-        w, hh = max(bw, bh * a / b), max(bh, bw * b / a)
-        if w > W or hh > H: continue
-        if best is None or w * hh < best[0]: best = (w * hh, a, b, w, hh)
-    if best is None:  # nothing fits: take the page-wide box
-        a, b = 3, 4; w = W; hh = min(H, W * 4 / 3)
+    m0 = round(0.10 * max(x1 - x0, y1 - y0) + 20)
+    pick = None
+    for f in (1, 0.6, 0.3, 0):
+        m = round(m0 * f)
+        bx0, by0, bx1, by1 = max(0, x0 - m), max(lo, y0 - m), min(W, x1 + m), min(hi, y1 + m)
+        bw, bh = bx1 - bx0, by1 - by0
+        best = None
+        for a, b in ARS:
+            w, hh = max(bw, bh * a / b), max(bh, bw * b / a)
+            if w > W or hh > H: continue
+            out = hh > hi - lo
+            key = (out, w * hh)
+            if best is None or key < best[0]: best = (key, a, b, w, hh, bx0, by0, bx1, by1)
+        if best and (pick is None or (not best[0][0] and pick[0][0])): pick = best
+        if pick and not pick[0][0]: break
+    if pick is None:  # nothing fits: take the page-wide box
+        a, b, w, hh, bx0, by0, bx1, by1 = 3, 4, W, min(H, W * 4 / 3), 0, 0, W, H
     else:
-        _, a, b, w, hh = best
+        _, a, b, w, hh, bx0, by0, bx1, by1 = pick
     w, hh = round(w), round(hh)
     cx, cy = (bx0 + bx1) / 2, (by0 + by1) / 2
-    x = min(max(0, round(cx - w / 2)), W - w); y = min(max(0, round(cy - hh / 2)), H - hh)
+    x = min(max(0, round(cx - w / 2)), W - w)
+    y = round(cy - hh / 2)
+    if hh <= hi - lo: y = min(max(lo, y), hi - hh)
+    y = min(max(0, y), H - hh)
     return [x, y, w, hh], f'{a}:{b}'
 
 # the story text on each page (tools/pagetext_spec.py): always kept from the page, never redrawn
 from pagetext_spec import PAGES as TEXT
+# pages with a page number at the bottom centre: kept too
+NUMBERED = {f'{p}{i}' for p in ('aidai_', 'alk_', 'alkl_', 'ans_', 'arl_') for i in range(1, 9)} | {f'bqg_{i}' for i in range(2, 10)} | {f'aiaru_{i}' for i in range(2, 10)}
+NUM = [250, 945, 470, 1018]
 
 def grow(h, W, H):
     # the annotated boxes hug the face and body; the old hair, bows and crowns reach higher and wider
@@ -48,10 +65,22 @@ for fid, ann in A.items():
     im = Image.open('public/m/' + files[fid]).convert('RGB')
     W, H = im.size
     assert W == 720, (fid, W)
-    ann = dict(ann, hero=grow(ann['hero'], W, H))
+    hero = grow(ann['hero'], W, H)
+    keep = list(ann.get('keep', []))
     t = TEXT.get(files[fid][:-4])
-    if t: ann['keep'] = ann.get('keep', []) + [list(t[1])]
-    crop, ar = crop_for(ann['hero'], W, H)
+    if t: keep.append(list(t[1]))
+    if files[fid][:-4] in NUMBERED: keep.append(NUM)
+    # text panels clear of the hero bound the crop; the hero never reaches into a panel above it
+    cy = (ann['hero'][1] + ann['hero'][3]) / 2
+    lo, hi = 0, H
+    for k in keep:
+        wide = (k[2] - k[0]) > 0.5 * W
+        if not wide: continue
+        if k[3] <= cy and k[3] <= ann['hero'][1] + 6: lo = max(lo, k[3] + 3)
+        elif k[1] >= ann['hero'][3] - 6: hi = min(hi, k[1] - 3)
+    hero[1] = max(hero[1], lo)
+    ann = dict(ann, hero=hero, keep=keep)
+    crop, ar = crop_for(hero, W, H, lo, hi)
     x, y, w, h = crop
     c = im.crop((x, y, x + w, y + h))
     c.save(f'public/hz/{fid}.jpg', quality=92)

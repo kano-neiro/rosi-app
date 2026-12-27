@@ -216,8 +216,12 @@ export function align(O: Gray, G: Gray, hero: Hero, gw: number, gh: number): Fit
   const cw = hero.crop[2], ch = hero.crop[3]
   const Gd = resize(G, O.w, O.h)
   const wgt = bgWeight(O.w, O.h, hero.hero, O.w / cw, 0.06)
-  const On = normalize({ w: O.w, h: O.h, d: blur(O.d, O.w, O.h, 1) }, wgt)
-  const Gn = normalize({ w: O.w, h: O.h, d: blur(Gd.d, O.w, O.h, 1) }, wgt)
+  // coloring pages are thin lines on white: blur them more, so the fit sees shapes, not single lines
+  let white = 0
+  for (let i = 0; i < O.d.length; i++) if (O.d[i] > 220) white++
+  const r = white > 0.5 * O.d.length ? 2 : 1, n = r > 1 ? 2 : 1
+  const On = normalize({ w: O.w, h: O.h, d: blur(O.d, O.w, O.h, r, n) }, wgt)
+  const Gn = normalize({ w: O.w, h: O.h, d: blur(Gd.d, O.w, O.h, r, n) }, wgt)
   // pyramid: halve until the long side is at most 64 px
   const levels: { O: Gray; G: Gray; W: Float32Array }[] = [{ O: On, G: Gn, W: wgt }]
   while (Math.max(levels[0].O.w, levels[0].O.h) > 64) {
