@@ -33,12 +33,24 @@ def crop_for(h, W, H):
     x = min(max(0, round(cx - w / 2)), W - w); y = min(max(0, round(cy - hh / 2)), H - hh)
     return [x, y, w, hh], f'{a}:{b}'
 
+# the story text on each page (tools/pagetext_spec.py): always kept from the page, never redrawn
+from pagetext_spec import PAGES as TEXT
+
+def grow(h, W, H):
+    # the annotated boxes hug the face and body; the old hair, bows and crowns reach higher and wider
+    x0, y0, x1, y1 = h
+    w, hh = x1 - x0, y1 - y0
+    return [max(0, round(x0 - 0.08 * w - 6)), max(0, round(y0 - 0.18 * hh - 10)), min(W, round(x1 + 0.08 * w + 6)), min(H, round(y1 + 0.03 * hh))]
+
 out = {}
 os.makedirs('public/hz', exist_ok=True)
 for fid, ann in A.items():
     im = Image.open('public/m/' + files[fid]).convert('RGB')
     W, H = im.size
     assert W == 720, (fid, W)
+    ann = dict(ann, hero=grow(ann['hero'], W, H))
+    t = TEXT.get(files[fid][:-4])
+    if t: ann['keep'] = ann.get('keep', []) + [list(t[1])]
     crop, ar = crop_for(ann['hero'], W, H)
     x, y, w, h = crop
     c = im.crop((x, y, x + w, y + h))
@@ -75,8 +87,8 @@ if '--sheets' in sys.argv:
         for j, fid in enumerate(ids[k:k + 8]):
             im = Image.open('public/m/' + files[fid]).convert('RGB'); d = ImageDraw.Draw(im)
             x, y, w, h = out[fid]['crop']; d.rectangle([x, y, x + w, y + h], outline=(255, 200, 0), width=6)
-            hx = A[fid]['hero']; d.rectangle(hx, outline=(0, 220, 0), width=5)
-            for kb in A[fid].get('keep', []): d.rectangle(kb, outline=(0, 80, 255), width=5)
+            hx = [out[fid]['hero'][0] + x, out[fid]['hero'][1] + y, out[fid]['hero'][2] + x, out[fid]['hero'][3] + y]; d.rectangle(hx, outline=(0, 220, 0), width=5)
+            for kb in out[fid]['keep']: d.rectangle([kb[0] + x, kb[1] + y, kb[2] + x, kb[3] + y], outline=(0, 80, 255), width=5)
             im = im.resize((255, round(255 * im.height / im.width)))
             ImageDraw.Draw(im).text((3, 3), fid, fill=(255, 0, 0))
             S.paste(im, ((j % 4) * 270, (j // 4) * 390))

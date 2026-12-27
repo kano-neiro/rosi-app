@@ -159,6 +159,55 @@ function bgWeight(w: number, h: number, hero: Box, k: number, grow: number): Flo
   return wgt
 }
 
+/** Weights with the pixels that still differ after a fit (blurred difference > 1 sd, grown) set to 0. */
+function outliers(O: Gray, G: Gray, W: Float32Array, p: P): Float32Array {
+  const cx = O.w / 2, cy = O.h / 2
+  const r = new Float32Array(O.w * O.h)
+  for (let y = 0; y < O.h; y++) for (let x = 0; x < O.w; x++) {
+    const g = sample(G, cx + p[0] * (x + 0.5 - cx) + p[1] - 0.5, cy + p[2] * (y + 0.5 - cy) + p[3] - 0.5)
+    r[y * O.w + x] = Number.isNaN(g) ? 0 : Math.abs(g - O.d[y * O.w + x])
+  }
+  const rb = blur(r, O.w, O.h, 2, 2)
+  let bad: Uint8Array = new Uint8Array(O.w * O.h)
+  for (let i = 0; i < bad.length; i++) bad[i] = rb[i] > 1 ? 1 : 0
+  bad = dilate(bad, O.w, O.h, Math.max(2, Math.round(Math.max(O.w, O.h) * 0.01)))
+  const out = Float32Array.from(W)
+  let n = 0
+  for (let i = 0; i < out.length; i++) { if (bad[i]) out[i] = 0; n += out[i] }
+  return n > 0.1 * out.length ? out : W // too little left: keep the first weights
+}
+
+/** Exhaustive search over one scale and a shift on a tiny image; returns the best few starts. */
+function coarseSearch(O: Gray, G: Gray, W: Float32Array): P[] {
+  const cx = O.w / 2, cy = O.h / 2
+  const pts: number[] = []
+  for (let y = 0; y < O.h; y += 2) for (let x = 0; x < O.w; x += 2) if (W[y * O.w + x] > 0) pts.push(x, y)
+  const R = Math.round(0.2 * Math.max(O.w, O.h))
+  const found: { p: P; e: number }[] = []
+  for (let s = 0.8; s <= 1.351; s += 0.025) {
+    for (let b = -R; b <= R; b++) for (let d = -R; d <= R; d++) {
+      let e = 0, n = 0
+      for (let k = 0; k < pts.length; k += 2) {
+        const x = pts[k], y = pts[k + 1]
+        const g = sample(G, cx + s * (x + 0.5 - cx) + b - 0.5, cy + s * (y + 0.5 - cy) + d - 0.5)
+        if (Number.isNaN(g)) continue
+        const r = g - O.d[y * O.w + x]
+        e += Math.min(r * r, 4); n++
+      }
+      if (n > pts.length / 4) found.push({ p: [s, b, s, d], e: e / n })
+    }
+  }
+  found.sort((a, b) => a.e - b.e)
+  // the best few that are not near each other
+  const out: P[] = []
+  for (const f of found) {
+    if (out.some((q) => Math.abs(q[0] - f.p[0]) < 0.05 && Math.abs(q[1] - f.p[1]) < 3 && Math.abs(q[3] - f.p[3]) < 3)) continue
+    out.push(f.p)
+    if (out.length >= 4) break
+  }
+  return out.length ? out : [[1, 0, 1, 0]]
+}
+
 /**
  * O: the original crop in gray (any size, same aspect as the crop), G: the redrawn crop in gray
  * (any size). cw, ch: the crop size in page px; gw, gh: the size of the redrawn picture.
@@ -169,17 +218,18 @@ export function align(O: Gray, G: Gray, hero: Hero, gw: number, gh: number): Fit
   const wgt = bgWeight(O.w, O.h, hero.hero, O.w / cw, 0.06)
   const On = normalize({ w: O.w, h: O.h, d: blur(O.d, O.w, O.h, 1) }, wgt)
   const Gn = normalize({ w: O.w, h: O.h, d: blur(Gd.d, O.w, O.h, 1) }, wgt)
-  // pyramid: halve until the long side is about 48 px
+  // pyramid: halve until the long side is at most 64 px
   const levels: { O: Gray; G: Gray; W: Float32Array }[] = [{ O: On, G: Gn, W: wgt }]
-  while (Math.max(levels[0].O.w, levels[0].O.h) > 96) {
+  while (Math.max(levels[0].O.w, levels[0].O.h) > 64) {
     const l = levels[0], w = Math.round(l.O.w / 2), h = Math.round(l.O.h / 2)
     levels.unshift({ O: resize(l.O, w, h), G: resize(l.G, w, h), W: resize({ w: l.O.w, h: l.O.h, d: l.W }, w, h).d.map((x) => (x > 0.99 ? 1 : 0)) })
   }
-  // coarse: try a few scales and shifts, keep the best
+  // coarse: the model sometimes zooms or shifts the whole picture a lot, so search wide first
   const top = levels[0]
+  const cands = coarseSearch(top.O, top.G, top.W)
   let best = { p: [1, 0, 1, 0] as P, err: Infinity }
-  for (let s = 0.9; s <= 1.121; s += 0.03) for (const sh of [[0, 0], [-2, 0], [2, 0], [0, -2], [0, 2]]) {
-    const r = gn(top.O, top.G, top.W, [s, sh[0], s, sh[1]], 6, 1)
+  for (const c of cands) {
+    const r = gn(top.O, top.G, top.W, c, 8, 1)
     if (r.err < best.err) best = r
   }
   let p = best.p, err = best.err
@@ -189,6 +239,11 @@ export function align(O: Gray, G: Gray, hero: Hero, gw: number, gh: number): Fit
     const r = gn(L.O, L.G, L.W, p, l === levels.length - 1 ? 5 : 6, 1)
     p = r.p; err = r.err
   }
+  // second pass: leave out what still differs (the old hair or arms reaching out of the hero box)
+  const fin = levels[levels.length - 1]
+  const W2 = outliers(fin.O, fin.G, fin.W, p)
+  const r2 = gn(fin.O, fin.G, W2, p, 6, 1)
+  if (r2.err < Infinity) { p = r2.p; err = r2.err }
   // O px -> crop px: x_o = X * O.w / cw; Gd px -> gen px: u = U_d * gw / O.w (Gd has O's size)
   const cx = O.w / 2, cy = O.h / 2
   return {
@@ -260,7 +315,7 @@ export function buildMask(O: Gray, G: Gray, hero: Hero, fit: Fit, gw: number, gh
   // where the difference counts: around the hero (or the whole crop on pages with a mirror)
   const near = new Uint8Array(mw * mh)
   if (hero.mirror) near.fill(1)
-  else { const g = 0.12 * size; fill(near, [hb[0] - g, hb[1] - g, hb[2] + g, hb[3] + g], 1) }
+  else { const g = 0.3 * size; fill(near, [hb[0] - g, hb[1] - g, hb[2] + g, hb[3] + g], 1) }
   const core = new Uint8Array(mw * mh)
   const e = 0.04 * size
   fill(core, [hb[0] + e, hb[1] + e, hb[2] - e, hb[3] - e], 1)
