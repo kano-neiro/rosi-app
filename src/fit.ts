@@ -244,13 +244,21 @@ export function align(O: Gray, G: Gray, hero: Hero, gw: number, gh: number): Fit
     const r = gn(top.O, top.G, top.W, c, 8, 1)
     if (r.err < best.err) best = r
   }
-  let p = best.p, err = best.err
-  for (let l = 1; l < levels.length; l++) {
-    const L = levels[l], f = L.O.w / levels[l - 1].O.w
-    p = [p[0], p[1] * f, p[2], p[3] * f]
-    const r = gn(L.O, L.G, L.W, p, l === levels.length - 1 ? 5 : 6, 1)
-    p = r.p; err = r.err
+  const refine = (p: P) => {
+    let err = Infinity
+    for (let l = 1; l < levels.length; l++) {
+      const L = levels[l], f = L.O.w / levels[l - 1].O.w
+      p = [p[0], p[1] * f, p[2], p[3] * f]
+      const r = gn(L.O, L.G, L.W, p, l === levels.length - 1 ? 5 : 6, 1)
+      p = r.p; err = r.err
+    }
+    return { p, err }
   }
+  // the tiny coarse level can mislead on line art; the model mostly keeps the framing, so the
+  // unchanged framing is always refined too and the better fit at full size wins
+  let { p, err } = refine(best.p)
+  const id = refine(gn(top.O, top.G, top.W, [1, 0, 1, 0], 8, 1).p)
+  if (id.err < err) ({ p, err } = id)
   // second pass: leave out what still differs (the old hair or arms reaching out of the hero box)
   const fin = levels[levels.length - 1]
   const W2 = outliers(fin.O, fin.G, fin.W, p)
