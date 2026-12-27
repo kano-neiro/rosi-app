@@ -79,9 +79,11 @@ for fid, ann in A.items():
         wide = (k[2] - k[0]) > 0.5 * W
         if not wide: continue
         if k[3] <= cy and k[3] <= ann['hero'][1] + 6: lo = max(lo, k[3] + 3)
-        elif k[1] >= ann['hero'][3] - 6: hi = min(hi, k[1] - 3)
-    hero[1] = max(hero[1], lo)
+        # a panel over the feet (cover badges) bounds the crop too: the model drops panels and re-lays the scene
+        elif k[1] >= cy and k[1] >= ann['hero'][3] - 30: hi = min(hi, k[1] - 3)
+    hero[1] = max(hero[1], lo); hero[3] = min(hero[3], hi)
     fig = list(ann['hero'])  # the annotated figure, before growing: must stay inside the redrawn picture
+    fig[1] = max(fig[1], lo); fig[3] = min(fig[3], hi)
     ann = dict(ann, hero=hero, keep=keep)
     crop, ar = crop_for(hero, W, H, lo, hi)
     x, y, w, h = crop

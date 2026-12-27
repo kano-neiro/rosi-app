@@ -270,10 +270,10 @@ export function align(O: Gray, G: Gray, hero: Hero, gw: number, gh: number): Fit
  * picture much, and the hero (with a little room) must still be inside the redrawn picture.
  */
 export function fitOk(f: Fit, hero: Hero, gw: number, gh: number): boolean {
-  if (!(f.err < 0.15)) return false
+  if (!(f.err < 0.2)) return false
   const cw = hero.crop[2], ch = hero.crop[3]
   const rx = f.sx * cw / gw, ry = f.sy * ch / gh
-  if (Math.abs(rx - 1) > 0.25 || Math.abs(ry - 1) > 0.25 || Math.abs(rx / ry - 1) > 0.06) return false
+  if (Math.abs(rx - 1) > 0.25 || Math.abs(ry - 1) > 0.25 || Math.abs(rx / ry - 1) > 0.1) return false
   const [x0, y0, x1, y1] = hero.fig
   const g = 0.04 * Math.max(x1 - x0, y1 - y0), tol = 0.01 * Math.max(gw, gh)
   const a = Math.max(0, x0 - g) * f.sx + f.tx, b = Math.max(0, y0 - g) * f.sy + f.ty
