@@ -14,12 +14,14 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, max: number) {
   return lines
 }
 
-export type CoverStyle = 'gold' | 'blue' | 'purple'
+export type CoverStyle = 'gold' | 'blue' | 'purple' | 'scroll' | 'night'
 // Title box as parts of the page: top, height; side margin. Same numbers as the .ct-* CSS.
 const BOX: Record<CoverStyle, { top: number; h: number; side: number; size: number }> = {
   gold: { top: 0.076, h: 0.135, side: 0.13, size: 0.096 },
   blue: { top: 0.025, h: 0.12, side: 0.06, size: 0.092 },
   purple: { top: 0.035, h: 0.125, side: 0.07, size: 0.092 },
+  scroll: { top: 0.047, h: 0.11, side: 0.14, size: 0.082 }, // Alikhan: on the cream scroll
+  night: { top: 0.03, h: 0.135, side: 0.15, size: 0.09 }, // Ansar: gold on the night sky
 }
 
 function drawTitle(ctx: CanvasRenderingContext2D, W: number, H: number, style: CoverStyle, title: string, ribbon?: string) {
@@ -37,7 +39,7 @@ function drawTitle(ctx: CanvasRenderingContext2D, W: number, H: number, style: C
   const top = cy - (lines.length - 1) * size * 0.55
   lines.forEach((l, i) => {
     const y = top + i * size * 1.1
-    if (style === 'gold') {
+    if (style === 'gold' || style === 'night') {
       const g = ctx.createLinearGradient(0, y - size / 2, 0, y + size / 2)
       g.addColorStop(0, '#FFF4C2'); g.addColorStop(0.45, '#F7CF61'); g.addColorStop(1, '#C98A1E')
       ctx.fillStyle = '#6B3F08'; ctx.fillText(l, W / 2, y + size * 0.06)
@@ -49,7 +51,7 @@ function drawTitle(ctx: CanvasRenderingContext2D, W: number, H: number, style: C
       ctx.save(); ctx.shadowColor = 'rgba(40,20,80,.35)'; ctx.shadowBlur = size * 0.25; ctx.shadowOffsetY = size * 0.05
       ctx.lineWidth = size * 0.2; ctx.strokeStyle = '#fff'; ctx.strokeText(l, W / 2, y); ctx.restore()
       const g = ctx.createLinearGradient(0, y - size / 2, 0, y + size / 2)
-      if (style === 'blue') { g.addColorStop(0, '#3F86E8'); g.addColorStop(1, '#1D4FA6') } else { g.addColorStop(0, '#B04FD6'); g.addColorStop(1, '#6A2AA8') }
+      if (style === 'blue' || style === 'scroll') { g.addColorStop(0, '#3F86E8'); g.addColorStop(1, '#1D4FA6') } else { g.addColorStop(0, '#B04FD6'); g.addColorStop(1, '#6A2AA8') }
       ctx.fillStyle = g; ctx.fillText(l, W / 2, y)
     }
   })

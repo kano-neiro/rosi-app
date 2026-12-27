@@ -5,7 +5,7 @@ import type { Lang } from './i18n'
 import { declineName, validName } from './declension'
 import type { NameForms } from './declension'
 import {
-  BUNDLE_PRICE, CITIES, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, WAIT_MEDIA, minPrice, previewPages, bookPages, coverStyle, sheetPages, storyOfPages, STORIES,
+  BUNDLE_PRICE, CITIES, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, WAIT_MEDIA, minPrice, previewPages, bookPages, coverStyle, sheetPages, storyOfPages, talesFor, taleOf,
   SOON,
 } from './data'
 import type { Age, Format, Gender, Product, Story } from './data'
@@ -33,7 +33,7 @@ type Book = {
 type State = {
   lang: Lang; screen: Screen; history: Screen[]
   product: Product | null; gender: Gender | null; age: Age | null
-  story?: Story // which girl fairy tale (Aidai or Aiaru)
+  story?: Partial<Record<Product, Story>> // which tale the parent picked, per product
   name: string; formsOverride: Partial<NameForms> | null
   photo: string | null; extras: string[]; consent: boolean
   redos: number; format: Format | null; bundle: boolean
@@ -53,7 +53,7 @@ const TEST_IDS: number[] = []
 const TEST_MODE = true || TEST_IDS.length > 0
 const initial: State = {
   lang: 'kk', screen: 'welcome', history: [], product: null, gender: null, age: null, name: '', formsOverride: null,
-  photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null, bundle: false, story: 'aidai',
+  photo: null, extras: [], consent: false, redos: FREE_REDOS, format: null, bundle: false, story: {},
   delivery: { name: '', phone: '', city: '', addr: '', note: '' }, books: [], source: 'direct', gen: {},
 }
 
@@ -401,14 +401,14 @@ export default function App() {
         <div className="formats">
           {pr.pdf ? (
             <button className={`fcard fade-up ${s.format === 'pdf' ? 'sel' : ''}`} onClick={() => { haptic.select(); up({ format: 'pdf', bundle: false }) }}>
-              <img className="f-img" src={previewPages(prod, s.gender || 'girl', s.age || '34', s.story)[1]?.src || previewPages(prod, s.gender || 'girl', s.age || '34', s.story)[0].src} alt="" />
+              <img className="f-img" src={previewPages(prod, s.gender || 'girl', s.age || '34', s.story?.[prod])[1]?.src || previewPages(prod, s.gender || 'girl', s.age || '34', s.story?.[prod])[0].src} alt="" />
               <div className="f-body"><b>{t('f.pdf')}</b><span>{t('f.pdf.line')}</span>
                 <div className="price">{fmt(pr.pdf)} ₸</div></div>
               <span className="radio" />
             </button>
           ) : null}
           <button className={`fcard fade-up ${s.format === 'print' && !s.bundle ? 'sel' : ''}`} style={{ animationDelay: '.06s' }} onClick={() => pick(false)}>
-            <img className="f-img" src={previewPages(prod, s.gender || 'girl', s.age || '34', s.story)[0].src.replace('_clean', '')} alt="" />
+            <img className="f-img" src={previewPages(prod, s.gender || 'girl', s.age || '34', s.story?.[prod])[0].src.replace('_clean', '')} alt="" />
             <div className="f-body"><b>{t('f.print')}</b><span>{t('f.print.line')}</span>
               <div className="price">{fmt(pr.print || 0)} ₸</div></div>
             <span className="radio" />
@@ -483,17 +483,17 @@ export default function App() {
       const products: Product[] = s.bundle ? [main, main === 'ertegi' ? 'boyamaq' : 'ertegi'] : [main]
       const list: Book[] = []
       for (const product of products) {
-        const pages = bookPages(product, g, a, s.story)
+        const pages = bookPages(product, g, a, s.story?.[product])
         const real = !!s.photo && canSwap(pages)
         const b: Book = {
           id: Math.random().toString(36).slice(2, 8), product, gender: g, age: a, forms,
           format: s.format || 'pdf', status: real ? 'drawing' : s.format === 'print' ? 'accepted' : 'drawing',
-          cover: s.gen[pages[0]] || previewPages(product, g, a, s.story)[0].src.replace('_clean', ''), created: Date.now(),
+          cover: s.gen[pages[0]] || previewPages(product, g, a, s.story?.[product])[0].src.replace('_clean', ''), created: Date.now(),
           ...(real ? { pages } : {}),
         }
         if (real) {
           // the book is drawn on the server; the PDF goes to the Telegram chat when it is ready
-          const st = coverStyle(product, g, s.story)
+          const st = coverStyle(product, g, s.story?.[product])
           const title = t(`cover.${product}`, { gen: forms.gen })
           const fd = new FormData()
           fd.append('kind', 'book'); fd.append('product', product); fd.append('gender', g)
@@ -574,6 +574,7 @@ export default function App() {
     }))} />
   }
 
+  const sheetTale = sheet && sheet !== 'damu' ? taleOf(sheet, s.gender || 'girl', s.story?.[sheet]) : null
   return (
     <div className="app">
       <div className="blobs" aria-hidden><i /><i /><i /></div>
@@ -585,27 +586,30 @@ export default function App() {
           <div className="sheet-body">
             <h2>{t(`p.${sheet}`)}</h2>
             <div className="meta">{t(`sh.meta.${sheet}`)}</div>
-            {sheet === 'ertegi' && (s.gender || 'girl') === 'girl' && (
+            {sheet !== 'damu' && talesFor(sheet, s.gender || 'girl').length > 1 && (
               <div className="dmethod story">
-                {STORIES.map((st) => (
-                  <button key={st} className={(s.story || 'aiaru') === st ? 'sel' : ''} onClick={() => { haptic.tap(); setS((o) => ({ ...o, story: st, ...(o.product === 'ertegi' && o.story !== st ? { previewOrder: null, gen: {} } : {}) })) }}>
-                    <b>{t(`story.${st}`)}</b><span>{t(`story.${st}.line`)}</span>
+                {talesFor(sheet, s.gender || 'girl').map((tl) => (
+                  <button key={tl.id} className={sheetTale?.id === tl.id ? 'sel' : ''} onClick={() => {
+                    haptic.tap()
+                    setS((o) => ({ ...o, story: { ...o.story, [sheet]: tl.id }, ...(o.product === sheet && sheetTale?.id !== tl.id ? { previewOrder: null, gen: {} } : {}) }))
+                  }}>
+                    <b>{t(`story.${tl.id}`)}</b><span>{t(`story.${tl.id}.line`)}</span>
                   </button>
                 ))}
               </div>
             )}
-            <div className="carousel">
-              {sheetPages(sheet, s.gender || 'girl', s.story).map((src) => <img key={src} src={src} alt="" />)}
+            <div className="carousel" key={sheetTale?.id}>
+              {sheetPages(sheet, s.gender || 'girl', s.story?.[sheet]).map((src) => <img key={src} src={src} alt="" />)}
             </div>
             <div className="swipe">{t('sh.swipe')}</div>
-            <p>{t(sheet === 'ertegi' && (s.gender || 'girl') === 'girl' && s.story === 'aidai' ? 'sh.ertegi.aidai' : `sh.${sheet}`)}</p>
+            <p>{sheetTale && t(`sh.${sheet}.${sheetTale.id}`) !== `sh.${sheet}.${sheetTale.id}` ? t(`sh.${sheet}.${sheetTale.id}`) : t(`sh.${sheet}`)}</p>
             <button className="main-btn" onClick={() => {
               haptic.tap(); const p = sheet; setSheet(null)
               const used = previews.current.find((x) => x.product === p)
               if (used) {
                 // one free preview per account: show the one already made
                 showToast(t('pv.onceToast'))
-                setS((o) => ({ ...o, product: p, gender: (used.gender as Gender) || o.gender, story: storyOfPages(used.pages.map((x) => x.src)) || o.story, name: used.nom || o.name, formsOverride: null, age: null,
+                setS((o) => ({ ...o, product: p, gender: (used.gender as Gender) || o.gender, story: { ...o.story, [p]: storyOfPages(used.pages.map((x) => x.src)) || o.story?.[p] }, name: used.nom || o.name, formsOverride: null, age: null,
                   previewOrder: used.id, previewFor: 'used', gen: {}, screen: 'waiting', history: [...o.history, o.screen] }))
                 return
               }
@@ -885,7 +889,7 @@ function Waiting({ t, s, forms, onOrder, onUsed, onDone, onFail, onNewPhoto }: {
   const [err, setErr] = useState<SwapError | null>(null)
   const [run, setRun] = useState(0)
   useEffect(() => {
-    const prev = previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34', s.story)
+    const prev = previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34', s.story?.[s.product || 'ertegi'])
     const srcs = prev.filter((x) => !x.locked).map((x) => x.src)
     const real = (!!s.photo || s.previewFor === 'used') && canSwap(srcs)
     const D = real ? 80000 : 9000
@@ -1014,14 +1018,14 @@ function WaReviews({ t }: { t: T }) {
 }
 
 function Preview({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
-  const pages = previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34', s.story)
+  const pages = previewPages(s.product || 'ertegi', s.gender || 'girl', s.age || '34', s.story?.[s.product || 'ertegi'])
   const [idx, setIdx] = useState(0)
   const ref = useRef<HTMLDivElement>(null)
   const onScroll = () => { const el = ref.current; if (el) setIdx(Math.round(el.scrollLeft / el.clientWidth)) }
   const product = s.product || 'ertegi'
   const title = t(`cover.${product}`, { gen: forms.gen })
   const isDamu = product === 'damu'
-  const cstyle = coverStyle(product, s.gender || 'girl', s.story)
+  const cstyle = coverStyle(product, s.gender || 'girl', s.story?.[product])
   // open pages with the child's name printed in the story text
   const [named, setNamed] = useState<Record<string, string>>({})
   useEffect(() => {
@@ -1069,7 +1073,7 @@ function Payment({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
     <>
       <h1 className="fade-up">{t('pay.title')}</h1>
       <div className="summary fade-up">
-        <img src={previewPages(product, s.gender || 'girl', s.age || '34', s.story)[0].src.replace('_clean', '')} alt="" />
+        <img src={previewPages(product, s.gender || 'girl', s.age || '34', s.story?.[product])[0].src.replace('_clean', '')} alt="" />
         <div>
           <b>{s.bundle ? t('f.bundle') : t(`cover.${product}`, { gen: forms.gen })}</b>
           <span>{s.bundle ? t('promo') : isPrint ? t('f.print') : t('f.pdf')}</span>

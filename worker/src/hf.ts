@@ -53,6 +53,29 @@ GIRL_BQ.forEach((h, i) => {
   PAGES[`bqg_${i + 2}`] = P(`bqg_${i + 2}`, h, 'line')
   PAGES[`aidai_${i + 1}`] = P(`aidai_${i + 1}`, h.replace('goggles', 'sunglasses'))
 })
+// Alikhan (a toddler, the same scenes as Sanzhar): fairy tale and coloring book
+const toddler = (h: string) => h.replace('a little boy', 'a toddler boy')
+BOY.forEach((h, i) => {
+  PAGES[`alk_${i + 1}`] = P(`alk_${i + 1}`, toddler(h))
+  PAGES[`alkl_${i + 1}`] = P(`alkl_${i + 1}`, toddler(h), 'line')
+})
+PAGES.alk_cover = P('alk_cover', 'a toddler boy in a golden crown and a royal blue cape, holding a golden key, sitting on the grass')
+// Aiaru's coloring book: the scenes of her fairy tale as outline drawings
+for (let i = 1; i <= 8; i++) PAGES[`arl_${i}`] = P(`arl_${i}`, PAGES[`aiaru_${i + 1}`].hint, 'line')
+PAGES.arl_cover = P('arl_cover', 'a smiling girl princess with a snowflake tiara in a pink fur coat, hugging a teddy bear')
+// Ansar's New Year tale: a baby
+const ANS = [
+  'a smiling baby boy in a cream embroidered vest, sitting on a cloud with a lantern at night',
+  'a laughing baby boy in yellow overalls standing at a window',
+  'a smiling baby boy in a green cardigan, stroking a white lamb',
+  'a smiling baby boy in a striped sweater by a stream, holding a paper boat',
+  'a smiling baby boy in a hat with bear ears and a scarf, in a hot air balloon basket',
+  'a smiling baby boy in white clothes holding a golden feather',
+  'a smiling baby boy in a dark blue jacket with stars, holding a glowing star',
+  'a smiling baby boy in a hat with bear ears and a quilted vest, walking on a little bridge at night',
+  'a smiling baby boy in pajamas with stars, lying in bed and hugging a toy lamb',
+]
+ANS.forEach((h, i) => { const id = i ? `ans_${i}` : 'ans_cover'; PAGES[id] = P(id, h) })
 
 const prompt = (t: Tpl) => t.style === 'line'
   ? `Image 1 is a crop of a black-and-white children's coloring book page (clean black outline drawing on white, no color) showing ${t.hint}. ` +

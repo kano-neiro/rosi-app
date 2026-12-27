@@ -7,7 +7,7 @@ import json, os, re, sys
 import cv2, numpy as np
 from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, os.path.dirname(__file__))
-from pagetext_spec import PAGES, TEMPLATE, ERASE, RED
+from pagetext_spec import PAGES, TEMPLATE, ERASE, RED, LIGHT, BIG, PLAIN
 
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 FONTS = os.environ.get('FONTS', '/tmp/fonts/out')
@@ -22,7 +22,9 @@ def forms(n):
     # template names only (the app does the real declension)
     return {'Айару': {'N': 'Айару', 'gen': 'Айарудың', 'dat': 'Айаруға', 'acc': 'Айаруды', 'da': 'да'},
             'Санжар': {'N': 'Санжар', 'gen': 'Санжардың', 'dat': 'Санжарға', 'acc': 'Санжарды', 'da': 'да'},
-            'Айдай': {'N': 'Айдай', 'gen': 'Айдайдың', 'dat': 'Айдайға', 'acc': 'Айдайды', 'da': 'да'}}[n]
+            'Айдай': {'N': 'Айдай', 'gen': 'Айдайдың', 'dat': 'Айдайға', 'acc': 'Айдайды', 'da': 'да'},
+            'Алихан': {'N': 'Алихан', 'gen': 'Алиханның', 'dat': 'Алиханға', 'acc': 'Алиханды', 'da': 'да'},
+            'Аңсар': {'N': 'Аңсар', 'gen': 'Аңсардың', 'dat': 'Аңсарға', 'acc': 'Аңсарды', 'ins': 'Аңсармен', 'da': 'да'}}[n]
 
 def fill(t, f):
     return re.sub(r'\{N(?::(\w+))?\}|\{da\}', lambda m: f['da'] if m.group(0) == '{da}' else f[m.group(1) or 'N'], t)
@@ -76,12 +78,16 @@ def process(name, kind, region, text, report):
     lines = text.split('\n')
     bold = [l.startswith('**') for l in lines]
     lines = [l[2:] if l.startswith('**') else l for l in lines]
-    im = cv2.imread(os.path.join(ROOT, 'public/m', name + '.jpg'))
+    im = cv2.imread(os.path.join(ROOT, 'public/m', name.split('~')[0] + '.jpg'))  # name~2 = a second text block on the page
     x0, y0, x1, y1 = region[:4]
     crop = im[y0:y1, x0:x1].copy()
     g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     thr = 125 if kind in ('serif', 'sans') else 150
     dark = (g < thr).astype(np.uint8)
+    if name in LIGHT:  # white or gold letters on a picture
+        dark = (g > 165).astype(np.uint8)
+        if name == 'ans_8': dark = ((g > 228) & (cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)[..., 1] < 45)).astype(np.uint8)
+        elif name in ('ans_4', 'ans_5'): dark = ((g > 205) & (cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)[..., 1] < 60)).astype(np.uint8)
     if name in RED:
         b_, g_, r_ = [crop[..., i].astype(int) for i in range(3)]
         dark = ((r_ - g_ > 60) & (r_ - b_ > 50)).astype(np.uint8)
@@ -94,11 +100,11 @@ def process(name, kind, region, text, report):
         w, h, a = st[j, 2], st[j, 3], st[j, 4]
         x, y = st[j, 0], st[j, 1]
         edge = x == 0 or y == 0 or x + w >= g.shape[1] or y + h >= g.shape[0]
-        line = (h <= 3 and w > 25) or (w <= 3 and h > 25)
+        line = ((h <= 3 and w > 25) or (w <= 3 and h > 25)) and not (name in PLAIN and w < 60)  # a dash in the text is not a frame line
         cx, cy = x + w / 2, y + h / 2
         corner = min(cx, g.shape[1] - cx) < 16 and min(cy, g.shape[0] - cy) < 16
-        line = line or corner or (vmean[j] > 105 and name not in RED and kind in ('serif', 'sans'))  # gold and coloured ornaments are bright
-        keep[j] = w < 260 and h < (90 if name in RED else 40) and a >= 2 and not edge and not line
+        line = line or corner or (vmean[j] > 105 and name not in RED and name not in LIGHT and name not in PLAIN and kind in ('serif', 'sans'))  # gold and coloured ornaments are bright
+        keep[j] = w < 260 and h < (90 if name in RED or name in BIG else 40) and a >= 2 and not edge and not line
         gone[j] = keep[j] or (kind in ('cond', 'wide') and w < 260 and h < 40 and not line)
         if name in RED: gone[j] = a >= 2 and not edge
     tm = keep[lab].astype(np.uint8)
@@ -124,7 +130,7 @@ def process(name, kind, region, text, report):
         fk = 'condb' if bold[i] else kind
         l, t, r, bb = font(fk, 100).getbbox(t0, anchor='ls')
         size = 100 * (lx1 - lx0) / (r - l)
-        if name in RED:  # big decorative letters: match the height, the original face is narrower
+        if name in RED or name in BIG:  # big decorative letters: match the height, the original face is narrower
             l, t, r, bb = font(fk, 100).getbbox(t0, anchor='ls'); size = 100 * (b - a) / (bb - t)
         l, t, r, bb = font(fk, size).getbbox(t0, anchor='ls')
         # baseline: the last row of the letter bodies (descenders give only a few pixels per row)
@@ -139,7 +145,7 @@ def process(name, kind, region, text, report):
     # text colour
     px = crop[tm > 0]
     lum = px.sum(1)
-    col = np.median(px[lum <= np.percentile(lum, 30)], 0)[::-1]
+    col = np.median(px[lum >= np.percentile(lum, 70)] if name in LIGHT else px[lum <= np.percentile(lum, 30)], 0)[::-1]
     color = '#%02x%02x%02x' % tuple(int(c) for c in col)
     # erase every dark pixel of the text (also stray lines below), with a halo for the antialiasing
     er = np.zeros_like(tm)
@@ -149,7 +155,7 @@ def process(name, kind, region, text, report):
     letters = gone[lab].astype(np.uint8)
     for ex in ERASE.get(name, []):
         letters[ex[1] - y0:ex[3] - y0, ex[0] - x0:ex[2] - x0] = (g[ex[1] - y0:ex[3] - y0, ex[0] - x0:ex[2] - x0] < 200)
-    soft = cv2.dilate(letters, np.ones((3, 3), np.uint8), iterations=2) & er
+    soft = cv2.dilate(letters, np.ones((3, 3), np.uint8), iterations=3 if name in LIGHT else 2) & er
     clean = cv2.inpaint(crop, soft * 255, 5, cv2.INPAINT_TELEA)
     cv2.imwrite(os.path.join(ROOT, 'public/m/t', name + '.jpg'), clean, [cv2.IMWRITE_JPEG_QUALITY, 92])
     # new lines never get wider than the widest old line (nor than the box)

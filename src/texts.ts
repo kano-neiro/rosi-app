@@ -3,7 +3,7 @@
 // Here we draw that clean area over the page and print every line in its old place,
 // with {N} replaced by the name in the right Kazakh case.
 import type { NameForms } from './declension'
-import { daParticle } from './declension'
+import { daParticle, insForm } from './declension'
 import { TEXTS } from './texts.data'
 
 export type PageLine = { t: string; x: number; y: number; s: number; b?: number }
@@ -16,10 +16,16 @@ const FAMILY: Record<string, string> = {
 
 const fileOf = (src: string) => (src.split('/').pop() || '').split('?')[0]
 export const textFor = (src: string): PageText | undefined => TEXTS[fileOf(src)]
+// a page can have more text blocks with the name: 'page.jpg', 'page.jpg~2', ... (patch: t/page~2.jpg)
+const blocksOf = (src: string) => {
+  const f = fileOf(src)
+  return ['', '~2', '~3'].filter((k) => TEXTS[f + k]).map((k) => ({ pt: TEXTS[f + k], patch: `./m/t/${f.replace('.jpg', k + '.jpg')}` }))
+}
 
 export function fillName(t: string, f: NameForms) {
   return t.replace(/\{N(?::(\w+))?\}|\{da\}/g, (m, k: string | undefined) => {
     if (m === '{da}') return daParticle(f.nom)
+    if (k === 'ins') return insForm(f.nom)
     return (k ? (f as unknown as Record<string, string>)[k] : f.nom) || f.nom
   })
 }
@@ -69,16 +75,16 @@ function draw(ctx: CanvasRenderingContext2D, pt: PageText, patch: HTMLImageEleme
 
 /** The whole page with the child's name in the text (data URL). Pages without text come back as they are. */
 export async function withText(pageSrc: string, base: string, f: NameForms, scale = 2): Promise<string> {
-  const pt = textFor(pageSrc)
-  if (!pt || !f.nom) return base
+  const blocks = blocksOf(pageSrc)
+  if (!blocks.length || !f.nom) return base
   await loadFonts()
-  const [img, patch] = await Promise.all([loadImg(base), loadImg(`./m/t/${fileOf(pageSrc)}`)])
+  const [img, ...patches] = await Promise.all([loadImg(base), ...blocks.map((b) => loadImg(b.patch))])
   const W = 720 * scale, H = Math.round(img.naturalHeight * (W / img.naturalWidth))
   const c = document.createElement('canvas'); c.width = W; c.height = H
   const ctx = c.getContext('2d')!
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(img, 0, 0, W, H)
-  draw(ctx, pt, patch, f, scale)
+  blocks.forEach((b, i) => draw(ctx, b.pt, patches[i], f, scale))
   return c.toDataURL('image/jpeg', 0.9)
 }
 
@@ -87,20 +93,28 @@ export async function withText(pageSrc: string, base: string, f: NameForms, scal
  * 4 bytes (header length, big endian) + JSON [{ page, box, len }] + the JPEGs one after another.
  */
 export async function textPack(pageSrcs: string[], f: NameForms, scale = 1.5): Promise<Blob | null> {
-  const items = pageSrcs.map((s) => ({ s, pt: textFor(s) })).filter((x) => x.pt) as { s: string; pt: PageText }[]
+  const items = pageSrcs.map((s) => ({ s, blocks: blocksOf(s) })).filter((x) => x.blocks.length)
   if (!items.length || !f.nom) return null
   await loadFonts()
   const head: { page: string; box: number[]; len: number }[] = []
   const parts: Blob[] = []
-  for (const { s, pt } of items) {
-    const patch = await loadImg(`./m/t/${fileOf(s)}`)
-    const [x0, y0, x1, y1] = pt.box
+  for (const { s, blocks } of items) {
+    // one box per page (the server lays one image per page): around all the blocks
+    const bs = blocks.map((b) => b.pt.box)
+    const x0 = Math.min(...bs.map((b) => b[0])), y0 = Math.min(...bs.map((b) => b[1]))
+    const x1 = Math.max(...bs.map((b) => b[2])), y1 = Math.max(...bs.map((b) => b[3]))
     const c = document.createElement('canvas'); c.width = (x1 - x0) * scale; c.height = (y1 - y0) * scale
     const ctx = c.getContext('2d')!
     ctx.imageSmoothingQuality = 'high'
-    draw(ctx, pt, patch, f, scale, -x0 * scale, -y0 * scale)
+    if (blocks.length > 1) {
+      // between the blocks: the page itself (pages with more blocks have no face)
+      const page = await loadImg(`./m/${fileOf(s)}`)
+      const k = page.naturalWidth / 720
+      ctx.drawImage(page, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k, 0, 0, c.width, c.height)
+    }
+    for (const b of blocks) draw(ctx, b.pt, await loadImg(b.patch), f, scale, -x0 * scale, -y0 * scale)
     const jpg = await new Promise<Blob>((res, rej) => c.toBlob((b) => b ? res(b) : rej(new Error('jpeg')), 'image/jpeg', 0.8))
-    head.push({ page: fileOf(s), box: pt.box, len: jpg.size }); parts.push(jpg)
+    head.push({ page: fileOf(s), box: [x0, y0, x1, y1], len: jpg.size }); parts.push(jpg)
   }
   const json = new TextEncoder().encode(JSON.stringify(head))
   const len = new Uint8Array(4); new DataView(len.buffer).setUint32(0, json.length)

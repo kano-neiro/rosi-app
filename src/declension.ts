@@ -48,6 +48,16 @@ export function declineName(raw: string): NameForms {
   return { nom, gen, dat, acc }
 }
 
+/** Instrumental (көмектес): Аңсармен, Ерсінбен, Айбекпен. -мен after vowels and р, л, й, у; -бен after м, н, ң, ж, з; -пен after voiceless. */
+export function insForm(name: string): string {
+  const n = name.trim()
+  if (!n) return n
+  const ch = n.toLowerCase().slice(-1)
+  if ('мнңжз'.includes(ch)) return n + 'бен'
+  if (VOICELESS.includes(ch)) return n + 'пен'
+  return n + 'мен'
+}
+
 /** The particle да/де/та/те after the name (Айдай да, Ерсін де, Марат та). */
 export function daParticle(name: string): string {
   const n = name.trim()
