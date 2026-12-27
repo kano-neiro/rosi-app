@@ -76,6 +76,21 @@ const ANS = [
   'a smiling baby boy in pajamas with stars, lying in bed and hugging a toy lamb',
 ]
 ANS.forEach((h, i) => { const id = i ? `ans_${i}` : 'ans_cover'; PAGES[id] = P(id, h) })
+// «Айдайдың қызықты күні»: a curly-haired little girl (other children on the page stay as they are)
+const DAY = [
+  'a smiling curly-haired little girl in a dark blue velvet dress with a white lace collar',
+  'a smiling curly-haired little girl in cream pajamas, sitting next to her mother',
+  'a smiling curly-haired little girl in a dark blue velvet dress with a white collar',
+  'a curly-haired little girl in a red dress seen from the side, sitting at a cafe table',
+  'a smiling curly-haired little girl in a cream sweater, looking to the side',
+  'a smiling curly-haired little girl with a bow in a lilac ballet outfit, looking to the side',
+  'a curly-haired little girl in a mustard sweater, looking down at a chess board',
+  'a smiling curly-haired little girl in a red pinafore dress, selling flowers',
+  'a smiling curly-haired little girl with a pink bow in a pink party dress, looking to the side',
+  'a smiling curly-haired little girl with a flower clip in a striped top, painting',
+  'a smiling curly-haired little girl with a pink bow in a pink party dress, clapping',
+]
+DAY.forEach((h, i) => { const id = i ? `day_${i}` : 'day_cover'; PAGES[id] = P(id, h) })
 
 const prompt = (t: Tpl) => t.style === 'line'
   ? `Image 1 is a crop of a black-and-white children's coloring book page (clean black outline drawing on white, no color) showing ${t.hint}. ` +

@@ -73,3 +73,18 @@ export function validName(s: string): 'empty' | 'chars' | 'long' | null {
   if (t.length > 15) return 'long'
   return null
 }
+
+// Kazakh Cyrillic → simple Latin, for the English lines in the books (Айдай → Ayday)
+const LAT: Record<string, string> = {
+  а: 'a', ә: 'a', б: 'b', в: 'v', г: 'g', ғ: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', қ: 'k', л: 'l', м: 'm',
+  н: 'n', ң: 'n', о: 'o', ө: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ұ: 'u', ү: 'u', ф: 'f', х: 'kh', һ: 'h', ц: 'ts', ч: 'ch',
+  ш: 'sh', щ: 'shch', ъ: '', ы: 'y', і: 'i', ь: '', э: 'e', ю: 'yu', я: 'ya',
+}
+export function latinName(name: string): string {
+  const out = [...name.trim()].map((ch) => {
+    const l = ch.toLowerCase(); const r = LAT[l]
+    if (r === undefined) return ch
+    return ch !== l ? r.charAt(0).toUpperCase() + r.slice(1) : r
+  }).join('')
+  return out
+}

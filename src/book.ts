@@ -14,7 +14,7 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, max: number) {
   return lines
 }
 
-export type CoverStyle = 'gold' | 'blue' | 'purple' | 'scroll' | 'night'
+export type CoverStyle = 'gold' | 'blue' | 'purple' | 'scroll' | 'night' | 'day'
 // Title box as parts of the page: top, height; side margin. Same numbers as the .ct-* CSS.
 const BOX: Record<CoverStyle, { top: number; h: number; side: number; size: number }> = {
   gold: { top: 0.076, h: 0.135, side: 0.13, size: 0.096 },
@@ -22,6 +22,18 @@ const BOX: Record<CoverStyle, { top: number; h: number; side: number; size: numb
   purple: { top: 0.035, h: 0.125, side: 0.07, size: 0.092 },
   scroll: { top: 0.047, h: 0.11, side: 0.14, size: 0.082 }, // Alikhan: on the cream scroll
   night: { top: 0.03, h: 0.135, side: 0.15, size: 0.09 }, // Ansar: gold on the night sky
+  day: { top: 0.062, h: 0.125, side: 0.21, size: 0.1 }, // Aidai's fun day: burgundy on the cream plaque
+}
+// The second line on some covers: centre y, width, letter size as parts of the page; colours.
+const RIBBON: Partial<Record<CoverStyle, { y: number; w: number; size: number; fill: string; shade: string }>> = {
+  gold: { y: 0.924, w: 0.6, size: 0.052, fill: '#FBD978', shade: '#5A1208' },
+  day: { y: 0.223, w: 0.42, size: 0.046, fill: '#8A1F3D', shade: 'rgba(255,255,255,.7)' },
+}
+/** The ribbon line under the title, or nothing for covers without one. */
+export function coverRibbon(style: string, nom: string, lat: string): string | undefined {
+  if (style === 'gold') return `Жаңа жылыңмен, ${nom}!`
+  if (style === 'day') return `${lat}'s Wonderful Day`
+  return undefined
 }
 
 function drawTitle(ctx: CanvasRenderingContext2D, W: number, H: number, style: CoverStyle, title: string, ribbon?: string) {
@@ -39,7 +51,10 @@ function drawTitle(ctx: CanvasRenderingContext2D, W: number, H: number, style: C
   const top = cy - (lines.length - 1) * size * 0.55
   lines.forEach((l, i) => {
     const y = top + i * size * 1.1
-    if (style === 'gold' || style === 'night') {
+    if (style === 'day') {
+      ctx.save(); ctx.shadowColor = 'rgba(255,255,255,.8)'; ctx.shadowBlur = size * 0.15
+      ctx.fillStyle = '#7B1530'; ctx.fillText(l, W / 2, y); ctx.restore()
+    } else if (style === 'gold' || style === 'night') {
       const g = ctx.createLinearGradient(0, y - size / 2, 0, y + size / 2)
       g.addColorStop(0, '#FFF4C2'); g.addColorStop(0.45, '#F7CF61'); g.addColorStop(1, '#C98A1E')
       ctx.fillStyle = '#6B3F08'; ctx.fillText(l, W / 2, y + size * 0.06)
@@ -55,13 +70,14 @@ function drawTitle(ctx: CanvasRenderingContext2D, W: number, H: number, style: C
       ctx.fillStyle = g; ctx.fillText(l, W / 2, y)
     }
   })
-  if (ribbon) {
-    let rs = W * 0.052
+  const rb = RIBBON[style]
+  if (ribbon && rb) {
+    let rs = W * rb.size
     ctx.font = `italic 800 ${rs}px Nunito, sans-serif`
-    while (ctx.measureText(ribbon).width > W * 0.6 && rs > W * 0.03) { rs *= 0.94; ctx.font = `italic 800 ${rs}px Nunito, sans-serif` }
-    const ry = H * (0.897 + 0.054 / 2)
-    ctx.fillStyle = '#5A1208'; ctx.fillText(ribbon, W / 2, ry + rs * 0.06)
-    ctx.fillStyle = '#FBD978'; ctx.fillText(ribbon, W / 2, ry)
+    while (ctx.measureText(ribbon).width > W * rb.w && rs > W * 0.03) { rs *= 0.94; ctx.font = `italic 800 ${rs}px Nunito, sans-serif` }
+    const ry = H * rb.y
+    ctx.fillStyle = rb.shade; ctx.fillText(ribbon, W / 2, ry + rs * 0.06)
+    ctx.fillStyle = rb.fill; ctx.fillText(ribbon, W / 2, ry)
   }
 }
 

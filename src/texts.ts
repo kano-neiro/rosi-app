@@ -3,7 +3,7 @@
 // Here we draw that clean area over the page and print every line in its old place,
 // with {N} replaced by the name in the right Kazakh case.
 import type { NameForms } from './declension'
-import { daParticle, insForm } from './declension'
+import { daParticle, insForm, latinName } from './declension'
 import { TEXTS } from './texts.data'
 
 export type PageLine = { t: string; x: number; y: number; s: number; b?: number }
@@ -26,6 +26,7 @@ export function fillName(t: string, f: NameForms) {
   return t.replace(/\{N(?::(\w+))?\}|\{da\}/g, (m, k: string | undefined) => {
     if (m === '{da}') return daParticle(f.nom)
     if (k === 'ins') return insForm(f.nom)
+    if (k === 'lat') return latinName(f.nom)
     return (k ? (f as unknown as Record<string, string>)[k] : f.nom) || f.nom
   })
 }

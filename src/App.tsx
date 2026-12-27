@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { tr } from './i18n'
 import type { Lang } from './i18n'
-import { declineName, validName } from './declension'
+import { declineName, latinName, validName } from './declension'
 import type { NameForms } from './declension'
 import {
-  BUNDLE_PRICE, CITIES, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, WAIT_MEDIA, minPrice, previewPages, bookPages, coverStyle, sheetPages, storyOfPages, talesFor, taleOf,
+  BUNDLE_PRICE, CITIES, FREE_REDOS, GENDER_IMG, MEDIA, PHOTO_DAYS, PRICES, PRODUCT_CARD, WAIT_MEDIA, minPrice, previewPages, bookPages, coverStyle, coverTitleKey, sheetPages, storyOfPages, talesFor, taleOf,
   SOON,
 } from './data'
 import type { Age, Format, Gender, Product, Story } from './data'
@@ -16,7 +16,7 @@ import type { SwapError } from './gen'
 import { composeDone, createOrder, fetchOrder, fetchOrders, openPay, pageSrc, payOrders, resendPdf } from './api'
 import type { ServerOrder } from './api'
 import { getPage, savePage, deleteBook } from './store'
-import { burnCover, makePdf, titleLayer } from './book'
+import { burnCover, coverRibbon, makePdf, titleLayer } from './book'
 import { textPack, withText } from './texts'
 
 type Screen = 'welcome' | 'hero' | 'product' | 'age' | 'name' | 'photo' | 'waiting' | 'preview' | 'format' | 'delivery' | 'payment' | 'paywait' | 'thanks' | 'books'
@@ -494,7 +494,7 @@ export default function App() {
         if (real) {
           // the book is drawn on the server; the PDF goes to the Telegram chat when it is ready
           const st = coverStyle(product, g, s.story?.[product])
-          const title = t(`cover.${product}`, { gen: forms.gen })
+          const title = t(coverTitleKey(product, g, s.story?.[product]), { gen: forms.gen })
           const fd = new FormData()
           fd.append('kind', 'book'); fd.append('product', product); fd.append('gender', g)
           fd.append('pages', pages.map((x) => x.split('/').pop()).join(','))
@@ -506,7 +506,7 @@ export default function App() {
           if (s.previewOrder) fd.append('from', s.previewOrder)
           else fd.append('photo', dataUrlToBlob(s.photo!), 'photo.jpg')
           if (st !== 'damu') {
-            const tl = await titleLayer(st, title, st === 'gold' ? `Жаңа жылыңмен, ${forms.nom}!` : undefined)
+            const tl = await titleLayer(st, title, coverRibbon(st, forms.nom, latinName(forms.nom)))
             fd.append('title_rgb', tl.rgb, 'title.jpg'); fd.append('title_mask', tl.mask, 'title.bin')
             fd.append('title_w', String(tl.w)); fd.append('title_h', String(tl.h))
           }
@@ -912,7 +912,7 @@ function Waiting({ t, s, forms, onOrder, onUsed, onDone, onFail, onNewPhoto }: {
           const fd = new FormData()
           fd.append('kind', 'preview'); fd.append('product', s.product || 'ertegi'); fd.append('gender', s.gender || 'girl')
           fd.append('pages', srcs.map((x) => x.split('/').pop()).join(','))
-          fd.append('title', t(`cover.${s.product || 'ertegi'}`, { gen: forms.gen })); fd.append('nom', forms.nom); fd.append('lang', s.lang)
+          fd.append('title', t(coverTitleKey(s.product || 'ertegi', s.gender || 'girl', s.story?.[s.product || 'ertegi']), { gen: forms.gen })); fd.append('nom', forms.nom); fd.append('lang', s.lang)
           fd.append('photo', dataUrlToBlob(s.photo!), 'photo.jpg')
           try {
             const o = await createOrder(fd)
@@ -1023,7 +1023,7 @@ function Preview({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
   const ref = useRef<HTMLDivElement>(null)
   const onScroll = () => { const el = ref.current; if (el) setIdx(Math.round(el.scrollLeft / el.clientWidth)) }
   const product = s.product || 'ertegi'
-  const title = t(`cover.${product}`, { gen: forms.gen })
+  const title = t(coverTitleKey(product, s.gender || 'girl', s.story?.[product]), { gen: forms.gen })
   const isDamu = product === 'damu'
   const cstyle = coverStyle(product, s.gender || 'girl', s.story?.[product])
   // open pages with the child's name printed in the story text
@@ -1047,7 +1047,7 @@ function Preview({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
             <div className="pg-inner">
               <img src={named[pg.src] || s.gen[pg.src] || pg.src} alt="" />
               {pg.cover && <div className={`cover-title ct-${cstyle}`}>{title}</div>}
-              {pg.cover && cstyle === 'gold' && <div className="cover-ribbon">Жаңа жылыңмен, {forms.nom}!</div>}
+              {pg.cover && coverRibbon(cstyle, forms.nom, latinName(forms.nom)) && <div className={`cover-ribbon rb-${cstyle}`}>{coverRibbon(cstyle, forms.nom, latinName(forms.nom))}</div>}
             </div>
             {pg.locked && (
               <div className="lock">
@@ -1075,7 +1075,7 @@ function Payment({ t, s, forms }: { t: T; s: State; forms: NameForms }) {
       <div className="summary fade-up">
         <img src={previewPages(product, s.gender || 'girl', s.age || '34', s.story?.[product])[0].src.replace('_clean', '')} alt="" />
         <div>
-          <b>{s.bundle ? t('f.bundle') : t(`cover.${product}`, { gen: forms.gen })}</b>
+          <b>{s.bundle ? t('f.bundle') : t(coverTitleKey(product, s.gender || 'girl', s.story?.[product]), { gen: forms.gen })}</b>
           <span>{s.bundle ? t('promo') : isPrint ? t('f.print') : t('f.pdf')}</span>
         </div>
         <div className="sum-price">{fmt(price)} ₸</div>
@@ -1134,7 +1134,7 @@ function Books({ t, s, setS, showToast }: { t: T; s: State; setS: React.Dispatch
             <div key={b.id} className="book fade-up">
               <img src={b.cover} alt="" />
               <div className="bk-body">
-                <b>{t(`cover.${b.product}`, { gen: b.forms.gen })}</b>
+                <b>{t(coverTitleKey(b.product, b.gender, storyOfPages(b.pages || [])), { gen: b.forms.gen })}</b>
                 <span>{b.format === 'print' ? t('f.print') : t('f.pdf')}</span>
                 <em className={`chip st-${b.status}`}>{t(st)}</em>
                 {b.format === 'print' && (
@@ -1198,7 +1198,7 @@ async function finalPages(t: T, b: Book) {
   }
   const st = coverStyle(b.product, b.gender, storyOfPages(b.pages || []))
   if (st !== 'damu' && out.length)
-    out[0] = await burnCover(out[0], st, t(`cover.${b.product}`, { gen: b.forms.gen }), st === 'gold' ? `Жаңа жылыңмен, ${b.forms.nom}!` : undefined)
+    out[0] = await burnCover(out[0], st, t(coverTitleKey(b.product, b.gender, storyOfPages(b.pages || [])), { gen: b.forms.gen }), coverRibbon(st, b.forms.nom, latinName(b.forms.nom)))
   // the child's name in the story text
   const srcs = b.pages || []
   for (let i = 1; i < out.length; i++) out[i] = await withText(srcs[i] || '', out[i], b.forms).catch(() => out[i])

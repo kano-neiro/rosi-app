@@ -67,10 +67,11 @@ export function previewPages(p: Product, g: Gender, age: Age, story?: Story): Pr
 // Персональные книги: обложка (без названия, имя рисуем сами) и страницы.
 // Several tales per product and gender: the parent picks one (the story never changes, only the face and name).
 const range = (pre: string, a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => `${pre}${a + i}.jpg`)
-export type CoverStyle = 'gold' | 'blue' | 'purple' | 'scroll' | 'night'
+export type CoverStyle = 'gold' | 'blue' | 'purple' | 'scroll' | 'night' | 'day'
 export type Tale = {
   id: string; product: 'ertegi' | 'boyamaq'; gender: Gender
   cover: string; pages: string[]; sheet: string[]; card: string; style: CoverStyle
+  title?: string // i18n key of the cover title, default cover.<product>
   hidden?: boolean // kept for old orders and to bring back, not offered
 }
 export const TALES: Tale[] = [
@@ -79,6 +80,8 @@ export const TALES: Tale[] = [
     sheet: ['bqg_1.jpg', 'aidai_1.jpg', 'aidai_3.jpg', 'aidai_6.jpg', 'aidai_8.jpg'], card: 'aidai_1.jpg', style: 'purple' },
   { id: 'aiaru', product: 'ertegi', gender: 'girl', cover: 'aiaru_1_clean.jpg', pages: range('aiaru_', 2, 10),
     sheet: ['aiaru_1.jpg', 'aiaru_3.jpg', 'aiaru_4.jpg', 'aiaru_8.jpg'], card: 'aiaru_1.jpg', style: 'gold' },
+  { id: 'aidai_day', product: 'ertegi', gender: 'girl', cover: 'day_cover_clean.jpg', pages: [...range('day_', 1, 10), 'day_end.jpg'],
+    sheet: ['day_cover.jpg', 'day_2.jpg', 'day_4.jpg', 'day_8.jpg'], card: 'day_cover.jpg', style: 'day', title: 'cover.day' },
   // boy fairy tales
   { id: 'alikhan', product: 'ertegi', gender: 'boy', cover: 'alk_cover_clean.jpg', pages: [...range('alk_', 1, 8), 'alk_end.jpg'],
     sheet: ['alk_cover.jpg', 'alk_1.jpg', 'alk_6.jpg', 'alk_5.jpg'], card: 'alk_cover.jpg', style: 'scroll' },
@@ -131,6 +134,8 @@ export function bookPages(p: Product, g: Gender, age: Age, story?: Story): strin
 }
 
 // Как рисуем название на обложке (см. book.ts и .ct-* в CSS).
+/** i18n key of the cover title. */
+export const coverTitleKey = (p: Product, g: Gender, story?: Story) => (p === 'damu' ? 'cover.damu' : taleOf(p, g, story).title || `cover.${p}`)
 export function coverStyle(p: Product, g: Gender, story?: Story): CoverStyle | 'damu' {
   if (p === 'damu') return 'damu'
   return taleOf(p, g, story).style
