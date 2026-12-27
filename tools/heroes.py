@@ -52,6 +52,8 @@ from pagetext_spec import PAGES as TEXT
 # pages with a page number at the bottom centre: kept too
 NUMBERED = {f'{p}{i}' for p in ('aidai_', 'alk_', 'alkl_', 'ans_', 'arl_') for i in range(1, 9)} | {f'bqg_{i}' for i in range(2, 10)} | {f'aiaru_{i}' for i in range(2, 10)}
 NUM = [250, 945, 470, 1018]
+# the page-number plaque sits higher in the Alikhan books
+NUM_AT = {'alk_': [240, 915, 480, 1000], 'alkl_': [240, 895, 480, 962]}
 
 def grow(h, W, H):
     # the annotated boxes hug the face and body; the old hair, bows and crowns reach higher and wider
@@ -69,7 +71,7 @@ for fid, ann in A.items():
     keep = list(ann.get('keep', []))
     t = TEXT.get(files[fid][:-4])
     if t: keep.append(list(t[1]))
-    if files[fid][:-4] in NUMBERED: keep.append(NUM)
+    if files[fid][:-4] in NUMBERED: keep.append(next((v for k, v in NUM_AT.items() if fid.startswith(k)), NUM))
     # text panels clear of the hero bound the crop; the hero never reaches into a panel above it
     cy = (ann['hero'][1] + ann['hero'][3]) / 2
     lo, hi = 0, H

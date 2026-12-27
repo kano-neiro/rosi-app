@@ -215,7 +215,15 @@ function coarseSearch(O: Gray, G: Gray, W: Float32Array): P[] {
 export function align(O: Gray, G: Gray, hero: Hero, gw: number, gh: number): Fit {
   const cw = hero.crop[2], ch = hero.crop[3]
   const Gd = resize(G, O.w, O.h)
-  const wgt = bgWeight(O.w, O.h, hero.hero, O.w / cw, 0.06)
+  // fit on the background around the hero; when the hero fills almost the whole crop, use the
+  // inner hero box too (the second pass below drops what the model changed)
+  let wgt: Float32Array = new Float32Array(0)
+  for (const grow of [0.06, 0, -0.15, -0.3]) {
+    wgt = bgWeight(O.w, O.h, hero.hero, O.w / cw, grow)
+    let n = 0
+    for (let i = 0; i < wgt.length; i++) n += wgt[i]
+    if (n >= 0.08 * wgt.length) break
+  }
   // coloring pages are thin lines on white: blur them more, so the fit sees shapes, not single lines
   let white = 0
   for (let i = 0; i < O.d.length; i++) if (O.d[i] > 220) white++
