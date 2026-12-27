@@ -116,6 +116,9 @@ export async function startPages(env: Env, srcs: string[], photo: string, reuse?
   return pages
 }
 
+/** Higgsfield's queue for our account is full (429): wait for the next tick, it is not the page's fault. */
+const busy = (e: unknown) => /submit 429/.test(String(e))
+
 /** v2: a new character sheet, styled after the first painted page of the book. */
 export function newSheet(pages: PageState[]): SheetState {
   const faces = pages.map((p) => FACES[p.src]?.id).filter((f): f is string => !!f && !!HEROES[f])
@@ -129,7 +132,7 @@ async function sheetStep(env: Env, o: Order): Promise<number> {
   if (!s.job) {
     if (s.tries >= 3) { s.state = 'fail'; return 0 }
     s.tries++
-    try { s.job = await submitSheet(env, o.data.photo, s.style) } catch (e) { s.err = String(e).slice(0, 120) }
+    try { s.job = await submitSheet(env, o.data.photo, s.style) } catch (e) { s.err = String(e).slice(0, 120); if (busy(e)) s.tries-- }
     return 1
   }
   let st
@@ -163,7 +166,7 @@ export async function advance(env: Env, o: Order, budget = 40): Promise<number> 
       if (v2 && sheet?.state !== 'done') continue // waits for the character sheet
       // first submit (v2, deferred books) or a submit that failed earlier
       if (p.tries >= 3) { p.state = 'fail'; changed = true; continue }
-      try { p.job = await redo(p); p.tries++; changed = true } catch (e) { p.err = String(e).slice(0, 120); p.tries++; changed = true }
+      try { p.job = await redo(p); p.tries++; changed = true } catch (e) { p.err = String(e).slice(0, 120); if (!busy(e)) p.tries++; changed = true }
       used++; continue
     }
     let st
@@ -173,7 +176,7 @@ export async function advance(env: Env, o: Order, budget = 40): Promise<number> 
       changed = true
       if (st.status === 'nsfw') p.err = 'nsfw'
       if (p.tries >= 3) { p.state = 'fail'; continue }
-      try { p.job = await redo(p); p.tries++ } catch { p.job = undefined; p.tries++ }
+      try { p.job = await redo(p); p.tries++ } catch (e) { p.job = undefined; if (!busy(e)) p.tries++ }
       used++
     }
   }

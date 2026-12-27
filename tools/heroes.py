@@ -7,7 +7,8 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, os.path.dirname(__file__))
 from heroes_ann import A
 
-ARS = [(1, 1), (2, 3), (3, 2), (3, 4), (4, 3), (4, 5), (5, 4), (9, 16), (16, 9)]
+# the aspects the Higgsfield GPT Image endpoint accepts (no 4:5 or 5:4 there)
+ARS = [(1, 1), (2, 3), (3, 2), (3, 4), (4, 3), (9, 16), (16, 9)]
 REF = 384  # long side of the gray copy
 
 src = open('src/faces.ts').read()
