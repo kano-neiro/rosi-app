@@ -13,7 +13,7 @@ import { haptic, startParam, tg } from './tg'
 import * as music from './music'
 import { canSwap, dataUrlToBlob, sendPdf as sendPdfToChat } from './gen'
 import type { SwapError } from './gen'
-import { composeDone, createOrder, fetchOrder, fetchOrders, openPay, pageSrc, payOrders, resendPdf } from './api'
+import { composeDone, createOrder, fetchOrder, fetchOrders, openPay, pageSrc, payOrders, resendPdf, testPrice } from './api'
 import type { ServerOrder } from './api'
 import { getPage, savePage, deleteBook } from './store'
 import { burnCover, coverRibbon, makePdf, titleLayer } from './book'
@@ -490,7 +490,7 @@ export default function App() {
   if (s.screen === 'payment') {
     body = <Payment t={t} s={s} forms={forms} />
     const total = orderTotal(s)
-    main = <PayBtn label={t('pay.cta', { total: fmt(total) })} onPaid={async () => {
+    main = <PayBtn label={testPrice ? `${t('pay.cta', { total: fmt(testPrice) })} · TEST` : t('pay.cta', { total: fmt(total) })} onPaid={async () => {
       haptic.ok()
       const g = s.gender || 'girl', a = s.age || '34'
       const main = s.product || 'ertegi'

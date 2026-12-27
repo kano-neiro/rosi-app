@@ -50,8 +50,13 @@ export async function fetchOrders(): Promise<ServerOrder[] | null> {
   if (!API_BASE) return null
   const r = await fetch(`${API_BASE}/orders`, { headers: headers(), cache: 'no-store' }).catch(() => null)
   if (!r || !r.ok) return null
-  return ((await r.json()) as { orders: ServerOrder[] }).orders
+  const j = (await r.json()) as { orders: ServerOrder[]; test_price?: number }
+  testPrice = j.test_price || 0
+  return j.orders
 }
+
+/** The owners' test price (0 for customers): the server charges it instead of the real one. */
+export let testPrice = 0
 
 export async function resendPdf(id: string) {
   const r = await fetch(`${API_BASE}/order/${id}/resend`, { method: 'POST', headers: headers() }).catch(() => null)

@@ -80,14 +80,21 @@ async function usedPreview(env: Env, uid: string, product: string) {
   return o && o.status !== 'failed' ? o : null
 }
 
+/** The owners test the app like customers, but cheaply. */
+export const TEST_PRICE = 100
+async function isTester(env: Env, me: Me) {
+  return !!me.chat && (await admins(env)).includes(me.chat)
+}
+
 const str = (f: FormData, k: string, max = 80) => String(f.get(k) || '').slice(0, max)
 
 async function createOrder(req: Request, env: Env, me: Me) {
   const f = await req.formData()
   const kind = str(f, 'kind') as Kind
   if (kind !== 'preview' && kind !== 'book') return json(req, { error: 'kind' }, 400)
-  // only the developer account (ADMIN_CHAT) skips the one-preview limit; other owners are like customers
-  const admin = !!me.chat && (env.ADMIN_CHAT || '').split(',').map((x) => x.trim()).includes(String(me.chat))
+  // testers (the owners: ADMIN_CHAT + confirmed admins) skip the one-preview limit,
+  // pay a test price and get books with the preview pages only (no extra drawing)
+  const admin = await isTester(env, me)
   if (kind === 'preview') {
     const product = str(f, 'product', 20)
     if (!FREE_PREVIEW.includes(product)) return json(req, { error: 'product' }, 400)
@@ -114,6 +121,8 @@ async function createOrder(req: Request, env: Env, me: Me) {
   // a book is drawn only after payment (the app sends pay=2 and then calls /pay)
   const deferred = kind === 'book' && (str(f, 'pay', 4) === '2' || payEnabled(env))
   const pages = await startPages(env, srcs, photo, reuse, !deferred)
+  // a tester's book keeps the faces of the preview and leaves the other pages as they are: tests stay cheap
+  if (kind === 'book' && admin) for (const p of pages) if (p.state === 'wait' && !p.job) { p.state = 'none'; p.face = undefined }
   if (!deferred && pages.every((p) => p.face && !p.job && p.state === 'wait')) return json(req, { error: 'upstream' }, 502)
 
   const o: Order = {
@@ -236,7 +245,7 @@ export default {
         const list = (await Promise.all(ids.map((id) => getOrder(env, id)))).filter((o): o is Order => !!o && o.uid === me.uid && o.kind === 'book')
         if (list.length !== ids.length) return json(req, { error: 'not_found' }, 404)
         if (list.every((o) => o.status !== 'unpaid')) return json(req, { paid: true })
-        const amount = amountFor(list)
+        const amount = (await isTester(env, me)) ? TEST_PRICE : amountFor(list)
         if (!amount) return json(req, { error: 'price' }, 400)
         if (!payEnabled(env)) {
           // test mode: no payment provider yet
@@ -273,7 +282,7 @@ export default {
         const me = await who(req, env)
         if (!me) return json(req, { orders: [] })
         if (me.chat && me.user) await saveUser(env, me.chat, me.user)
-        return json(req, { orders: (await listOrders(env, me.uid)).map(publicOrder) })
+        return json(req, { orders: (await listOrders(env, me.uid)).map(publicOrder), ...((await isTester(env, me)) ? { test_price: TEST_PRICE } : {}) })
       }
       const om = url.pathname.match(/^\/order\/([0-9a-f-]{36})(\/resend)?$/i)
       if (om) {
