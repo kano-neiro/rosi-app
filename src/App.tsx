@@ -299,34 +299,41 @@ export default function App() {
 
   /* ---------- 2. Product ---------- */
   if (s.screen === 'product') {
-    const cards: Product[] = ['ertegi', 'boyamaq', 'damu']
+    const g = s.gender || 'girl'
+    const open = (p: Product, id?: string) => {
+      haptic.tap()
+      if (id && s.story?.[p] !== id) setS((o) => ({ ...o, story: { ...o.story, [p]: id }, ...(o.product === p ? { previewOrder: null, gen: {} } : {}) }))
+      setSheet(p)
+    }
+    let k = 0
     body = (
       <>
-        <Razia text={t('p.razia')} />
         <h1 className="fade-up">{t('p.title')}</h1>
-        <div className="cards">
-          {cards.flatMap((p) => {
-            const g = s.gender || 'girl'
-            const tales = p === 'damu' ? [] : talesFor(p, g)
-            if (tales.length < 2) return [{ p, tale: null as null | (typeof tales)[number] }]
-            return tales.map((tale) => ({ p, tale }))
-          }).map(({ p, tale }, i) => (
-            <button key={tale ? tale.id : p} className={`pcard fade-up ${s.product === p && (!tale || s.story?.[p] === tale.id) ? 'sel' : ''} ${SOON.includes(p) ? 'soon' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
-              disabled={SOON.includes(p)} onClick={() => {
-                haptic.tap()
-                if (tale && s.story?.[p] !== tale.id) setS((o) => ({ ...o, story: { ...o.story, [p]: tale.id }, ...(o.product === p ? { previewOrder: null, gen: {} } : {}) }))
-                setSheet(p)
-              }}>
-              <img src={tale ? `./m/${tale.card}` : PRODUCT_CARD[p][s.gender || 'girl']} alt="" />
-              <div className="pc-text">
-                <b>{tale ? `${t(`p.${p}`)}: «${t(`story.${tale.id}`)}»` : t(`p.${p}`)}</b>
-                <span>{tale ? t(`story.${tale.id}.line`) : t(`p.${p}.line`)}</span>
-                <em className="chip">{SOON.includes(p) ? t('p.soon') : t('p.from', { price: fmt(minPrice(p)) })}</em>
-              </div>
-              <svg viewBox="0 0 24 24" className="chev"><path d="M9 5l7 7-7 7" /></svg>
-            </button>
-          ))}
-        </div>
+        <HowItWorks t={t} compact />
+        {(['ertegi', 'boyamaq'] as Product[]).map((p) => (
+          <section key={p} className="psec">
+            <div className="psec-h fade-up"><h2>{t(`p.sec.${p}`)}</h2><em className="chip">{t('p.from', { price: fmt(minPrice(p)) })}</em></div>
+            <div className="tiles">
+              {talesFor(p, g).map((tale) => (
+                <button key={tale.id} className={`tile fade-up ${s.product === p && s.story?.[p] === tale.id ? 'sel' : ''}`} style={{ animationDelay: `${0.05 * k++}s` }}
+                  onClick={() => open(p, tale.id)}>
+                  <div className="tile-img"><img src={`./m/${tale.card}`} alt="" loading="lazy" /></div>
+                  <b>{t(`story.${tale.id}`)}</b>
+                  <span>{t(`story.${tale.id}.line`)}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
+        {SOON.includes('damu') && (
+          <section className="psec">
+            <div className="psec-h"><h2>{t('p.sec.damu')}</h2></div>
+            <div className="pcard soon">
+              <img src={PRODUCT_CARD.damu[g]} alt="" />
+              <div className="pc-text"><b>{t('p.damu')}</b><span>{t('p.damu.line')}</span><em className="chip">{t('p.soon')}</em></div>
+            </div>
+          </section>
+        )}
       </>
     )
   }
@@ -371,7 +378,7 @@ export default function App() {
 
   /* ---------- 4. Name ---------- */
   if (s.screen === 'name') {
-    body = <NameStep t={t} name={s.name} forms={forms} product={s.product || 'ertegi'} hasOverride={!!s.formsOverride}
+    body = <NameStep t={t} name={s.name} forms={forms} product={s.product || 'ertegi'} img={s.product && s.product !== 'damu' ? `./m/${taleOf(s.product, s.gender || 'girl', s.story?.[s.product]).card}` : undefined} hasOverride={!!s.formsOverride}
       onName={(name) => up({ name, formsOverride: null })} onForms={(f) => up({ formsOverride: f })} />
     const err = validName(s.name)
     main = <MainBtn label={t('cont')} disabled={!!err} onClick={() => go(isDamu ? 'preview' : 'photo')} />
@@ -593,24 +600,13 @@ export default function App() {
       <Sheet open={!!sheet} onClose={() => setSheet(null)}>
         {sheet && (
           <div className="sheet-body">
-            <h2>{t(`p.${sheet}`)}</h2>
+            <h2>{sheetTale ? `${t(`p.${sheet}`)}: «${t(`story.${sheetTale.id}`)}»` : t(`p.${sheet}`)}</h2>
             <div className="meta">{t(`sh.meta.${sheet}`)}</div>
-            {sheet !== 'damu' && talesFor(sheet, s.gender || 'girl').length > 1 && (
-              <div className="dmethod story">
-                {talesFor(sheet, s.gender || 'girl').map((tl) => (
-                  <button key={tl.id} className={sheetTale?.id === tl.id ? 'sel' : ''} onClick={() => {
-                    haptic.tap()
-                    setS((o) => ({ ...o, story: { ...o.story, [sheet]: tl.id }, ...(o.product === sheet && sheetTale?.id !== tl.id ? { previewOrder: null, gen: {} } : {}) }))
-                  }}>
-                    <b>{t(`story.${tl.id}`)}</b><span>{t(`story.${tl.id}.line`)}</span>
-                  </button>
-                ))}
-              </div>
-            )}
             <div className="carousel" key={sheetTale?.id}>
               {sheetPages(sheet, s.gender || 'girl', s.story?.[sheet]).map((src) => <img key={src} src={src} alt="" />)}
             </div>
             <div className="swipe">{t('sh.swipe')}</div>
+            {sheet !== 'damu' && <SwapNote text={t('sh.swap')} />}
             <p>{sheetTale && t(`sh.${sheet}.${sheetTale.id}`) !== `sh.${sheet}.${sheetTale.id}` ? t(`sh.${sheet}.${sheetTale.id}`) : t(`sh.${sheet}`)}</p>
             <button className="main-btn" onClick={() => {
               haptic.tap(); const p = sheet; setSheet(null)
@@ -734,6 +730,7 @@ function Welcome({ t, lang, books, onBooks }: { t: T; lang: Lang; books: Book[];
       </div>
       <h1 className="fade-up" style={{ animationDelay: '.08s' }}>{t('w.title')}</h1>
       <p className="lead fade-up" style={{ animationDelay: '.12s' }}>{t('w.text')}</p>
+      <HowItWorks t={t} />
       <div className="note fade-up" style={{ animationDelay: '.16s' }}>
         <svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><path d="M9 12l2 2 4-4" /></svg>{t('w.note')}
       </div>
@@ -741,8 +738,42 @@ function Welcome({ t, lang, books, onBooks }: { t: T; lang: Lang; books: Book[];
   )
 }
 
-function CoverMini({ product, gen }: { product: Product; gen: string }) {
+function HowItWorks({ t, compact }: { t: T; compact?: boolean }) {
+  const icons = [
+    <path key="a" d="M4 5.5C6.5 4.5 9.5 4.5 12 6c2.5-1.5 5.5-1.5 8-.5v13c-2.5-1-5.5-1-8 .5-2.5-1.5-5.5-1.5-8-.5zM12 6v13.5" />,
+    <><path key="b" d="M4 8h3l2-2.5h6L17 8h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></>,
+    <path key="c" d="M12 3l2.2 5.3 5.8.5-4.4 3.8 1.3 5.6L12 15.3 7.1 18.2l1.3-5.6L4 8.8l5.8-.5z" />,
+  ]
+  return (
+    <div className={`how fade-up ${compact ? 'compact' : ''}`} style={{ animationDelay: '.14s' }}>
+      {!compact && <div className="how-t">{t('hw.title')}</div>}
+      <ol>
+        {[1, 2, 3].map((n) => (
+          <li key={n}><i><svg viewBox="0 0 24 24">{icons[n - 1]}</svg><em>{n}</em></i><span>{t(`hw.${n}`)}</span></li>
+        ))}
+      </ol>
+      <SwapNote text={t('hw.note')} />
+    </div>
+  )
+}
+
+function SwapNote({ text }: { text: string }) {
+  return (
+    <div className="swap">
+      <svg viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3" /></svg>
+      <span>{text}</span>
+    </div>
+  )
+}
+
+function CoverMini({ product, gen, img }: { product: Product; gen: string; img?: string }) {
   const title = product === 'ertegi' ? `${gen} ертегісі` : product === 'boyamaq' ? `${gen} ертегі боямағы` : `${gen} даму әлемі`
+  if (img) return (
+    <div className="cover-real">
+      <img src={img} alt="" />
+      <div className="cr-name">{gen ? title : '…'}</div>
+    </div>
+  )
   return (
     <div className={`cover-mini c-${product}`}>
       <div className="cm-stars">✦ ✧ ✦</div>
@@ -752,8 +783,8 @@ function CoverMini({ product, gen }: { product: Product; gen: string }) {
   )
 }
 
-function NameStep({ t, name, forms, product, hasOverride, onName, onForms }: {
-  t: T; name: string; forms: NameForms; product: Product; hasOverride: boolean; onName: (s: string) => void; onForms: (f: Partial<NameForms>) => void
+function NameStep({ t, name, forms, product, img, hasOverride, onName, onForms }: {
+  t: T; img?: string; name: string; forms: NameForms; product: Product; hasOverride: boolean; onName: (s: string) => void; onForms: (f: Partial<NameForms>) => void
 }) {
   const [fix, setFix] = useState(hasOverride)
   const [touched, setTouched] = useState(false)
@@ -765,7 +796,7 @@ function NameStep({ t, name, forms, product, hasOverride, onName, onForms }: {
       <input className="big-input fade-up" value={name} placeholder={t('n.ph')} autoComplete="off" maxLength={20}
         onChange={(e) => { setTouched(true); onName(e.target.value) }} onBlur={() => setTouched(true)} />
       {touched && err && <div className="err">{t(`n.err.${err}`)}</div>}
-      <CoverMini product={product} gen={forms.gen} />
+      <CoverMini product={product} gen={forms.gen} img={img} />
       {!err && (
         <div className="forms fade-up">
           <div className="forms-h">{t('n.forms')}</div>
@@ -832,6 +863,7 @@ function PhotoStep({ t, s, forms, up, onTerms }: { t: T; s: State; forms: NameFo
     <>
       <Razia text={t('ph.razia')} />
       <h1 className="fade-up">{s.lang === 'kk' ? t('ph.title', { gen: forms.gen }) : t('ph.title', { name: forms.nom })}</h1>
+      <SwapNote text={t('ph.swap')} />
       {!s.photo || isErr ? (
         <div className="tips fade-up">
           <div className="tip-col">
