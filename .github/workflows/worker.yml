@@ -2,7 +2,7 @@ name: Deploy API worker
 on:
   push:
     branches: [main]
-    paths: ['worker/**', '.github/workflows/worker.yml']
+    paths: ['worker/**', 'src/heroes.ts', 'src/fit.ts', 'src/faces.ts', '.github/workflows/worker.yml']
   workflow_dispatch:
 permissions:
   contents: read
