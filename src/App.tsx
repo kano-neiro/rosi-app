@@ -305,13 +305,22 @@ export default function App() {
         <Razia text={t('p.razia')} />
         <h1 className="fade-up">{t('p.title')}</h1>
         <div className="cards">
-          {cards.map((p, i) => (
-            <button key={p} className={`pcard fade-up ${s.product === p ? 'sel' : ''} ${SOON.includes(p) ? 'soon' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
-              disabled={SOON.includes(p)} onClick={() => { haptic.tap(); setSheet(p) }}>
-              <img src={PRODUCT_CARD[p][s.gender || 'girl']} alt="" />
+          {cards.flatMap((p) => {
+            const g = s.gender || 'girl'
+            const tales = p === 'damu' ? [] : talesFor(p, g)
+            if (tales.length < 2) return [{ p, tale: null as null | (typeof tales)[number] }]
+            return tales.map((tale) => ({ p, tale }))
+          }).map(({ p, tale }, i) => (
+            <button key={tale ? tale.id : p} className={`pcard fade-up ${s.product === p && (!tale || s.story?.[p] === tale.id) ? 'sel' : ''} ${SOON.includes(p) ? 'soon' : ''}`} style={{ animationDelay: `${0.06 * i}s` }}
+              disabled={SOON.includes(p)} onClick={() => {
+                haptic.tap()
+                if (tale && s.story?.[p] !== tale.id) setS((o) => ({ ...o, story: { ...o.story, [p]: tale.id }, ...(o.product === p ? { previewOrder: null, gen: {} } : {}) }))
+                setSheet(p)
+              }}>
+              <img src={tale ? `./m/${tale.card}` : PRODUCT_CARD[p][s.gender || 'girl']} alt="" />
               <div className="pc-text">
-                <b>{t(`p.${p}`)}</b>
-                <span>{t(`p.${p}.line`)}</span>
+                <b>{tale ? `${t(`p.${p}`)}: «${t(`story.${tale.id}`)}»` : t(`p.${p}`)}</b>
+                <span>{tale ? t(`story.${tale.id}.line`) : t(`p.${p}.line`)}</span>
                 <em className="chip">{SOON.includes(p) ? t('p.soon') : t('p.from', { price: fmt(minPrice(p)) })}</em>
               </div>
               <svg viewBox="0 0 24 24" className="chev"><path d="M9 5l7 7-7 7" /></svg>
