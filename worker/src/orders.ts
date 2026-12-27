@@ -5,7 +5,7 @@ import type { Env } from './env'
 import { isPainted, PAGES, status, submit, submitPage, submitSheet } from './hf'
 import { FACES } from '../../src/faces'
 import { HEROES, HZ_V } from '../../src/heroes'
-import { align, buildMask } from '../../src/fit'
+import { align, buildMask, fitOk } from '../../src/fit'
 import { deflate, pngGray } from './png'
 import { MASKS } from './masks'
 import { buildPdf, jpeg, png } from './pdf'
@@ -17,7 +17,7 @@ import { checkoutPaid } from './pay'
 
 export type Kind = 'preview' | 'book'
 export type Status = 'unpaid' | 'drawing' | 'sending' | 'ready' | 'failed'
-export type PageState = { src: string; face?: string; job?: string; url?: string; tries: number; state: 'none' | 'wait' | 'done' | 'fail'; err?: string }
+export type PageState = { src: string; face?: string; job?: string; url?: string; tries: number; state: 'none' | 'wait' | 'done' | 'fail'; err?: string; fit?: number; best?: { url: string; job: string; fit: number } }
 /** v2 (whole-figure swap): the character sheet every page is drawn from. */
 export type SheetState = { job?: string; url?: string; tries: number; state: 'wait' | 'done' | 'fail'; style: string; err?: string }
 export type OrderData = {
@@ -165,13 +165,32 @@ export async function advance(env: Env, o: Order, budget = 40): Promise<number> 
     if (!p.job) {
       if (v2 && sheet?.state !== 'done') continue // waits for the character sheet
       // first submit (v2, deferred books) or a submit that failed earlier
-      if (p.tries >= 3) { p.state = 'fail'; changed = true; continue }
+      if (p.tries >= 3) { if (p.best) { p.state = 'done'; p.url = p.best.url; p.job = p.best.job } else p.state = 'fail'; changed = true; continue }
       try { p.job = await redo(p); p.tries++; changed = true } catch (e) { p.err = String(e).slice(0, 120); if (!busy(e)) p.tries++; changed = true }
       used++; continue
     }
     let st
     try { st = await status(env, p.job); used++ } catch { used++; continue }
-    if (st.status === 'completed' && st.images?.[0]?.url) { p.state = 'done'; p.url = st.images[0].url; changed = true }
+    if (st.status === 'completed' && st.images?.[0]?.url) {
+      const url = st.images[0].url
+      changed = true
+      if (v2 && env.SWAP_CHECK === '1' && p.face && HEROES[p.face]) {
+        // the model sometimes zooms in or moves the scene: such a page would show the old child at the edge
+        let q: { ok: boolean; err: number } | null = null
+        try { q = await check(env, p.face, url); used += 2 } catch (e) { console.log('check', p.face, String(e)) }
+        if (q) p.fit = Math.round(q.err * 1000) / 1000
+        if (q && !q.ok) {
+          if (!p.best || q.err < p.best.fit) p.best = { url, job: p.job, fit: p.fit! }
+          if (p.tries < 3) {
+            p.job = undefined
+            try { p.job = await redo(p); p.tries++ } catch (e) { p.err = String(e).slice(0, 120); if (!busy(e)) p.tries++ }
+            used++; continue
+          }
+          p.state = 'done'; p.url = p.best.url; p.job = p.best.job; continue
+        }
+      }
+      p.state = 'done'; p.url = url
+    }
     else if (['failed', 'nsfw', 'canceled'].includes(st.status)) {
       changed = true
       if (st.status === 'nsfw') p.err = 'nsfw'
@@ -231,14 +250,27 @@ const maskFor = (id: string) => {
 }
 
 const refCache = new Map<string, Promise<Gray>>()
+/** The original crop in gray (small), for fitting a redrawn crop of this face. */
+const refGray = (env: Env, face: string, get: (u: string) => Promise<Uint8Array>) => {
+  if (!refCache.has(face)) refCache.set(face, get(new URL(`hz/${face}_g.png?v=${HZ_V}`, env.SITE).toString()).then(pngGray).catch((e) => { refCache.delete(face); throw e }))
+  return refCache.get(face)!
+}
+const fetchBytes = async (u: string) => { const r = await fetch(u); if (!r.ok) throw new Error(`get ${r.status} ${u.slice(0, 80)}`); return new Uint8Array(await r.arrayBuffer()) }
+
+/** v2: is this redrawn crop usable (close fit, no big zoom, the figure still inside)? */
+async function check(env: Env, face: string, url: string) {
+  const hero = HEROES[face]
+  const [O, G] = await Promise.all([refGray(env, face, fetchBytes), fetchBytes(url).then(pngGray)])
+  const fit = align(O, G, hero, G.w, G.h)
+  return { ok: fitOk(fit, hero, G.w, G.h), err: Number.isFinite(fit.err) ? fit.err : 9 }
+}
 
 /** v2: the redrawn crop, fitted onto the page (A4 points) with a soft mask. */
 async function fitted(env: Env, get: (u: string) => Promise<Uint8Array>, face: string, url: string, base: PdfImage, W = 595.28, H = 841.89): Promise<Placement> {
   const hero = HEROES[face]
-  if (!refCache.has(face)) refCache.set(face, get(new URL(`hz/${face}_g.png?v=${HZ_V}`, env.SITE).toString()).then(pngGray).catch((e) => { refCache.delete(face); throw e }))
   const bytes = await get(url)
   const img = png(bytes)
-  const [O, G] = await Promise.all([refCache.get(face)!, pngGray(bytes)])
+  const [O, G] = await Promise.all([refGray(env, face, get), pngGray(bytes)])
   const fit = align(O, G, hero, img.w, img.h)
   const mask = buildMask(O, G, hero, fit, img.w, img.h)
   img.smask = { w: mask.w, h: mask.h, filter: 'FlateDecode', colors: 1, parts: [await deflate(mask.d)] }
