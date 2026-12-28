@@ -63,6 +63,9 @@ BOY.forEach((h, i) => {
 PAGES.alk_cover = P('alk_cover', 'a toddler boy in a golden crown and a royal blue cape, holding a golden key, sitting on the grass')
 // Aiaru's coloring book: the scenes of her fairy tale as outline drawings
 for (let i = 1; i <= 8; i++) PAGES[`arl_${i}`] = P(`arl_${i}`, PAGES[`aiaru_${i + 1}`].hint, 'line')
+// four children on the carpet, and a coloring page has no colors to tell them apart: say which one
+PAGES.arl_8 = P('arl_8', 'four children on a flying carpet; the hero is the second child from the left: a smiling girl with a small tiara, ' +
+  'seen slightly from the side, pointing forward with her hand. Replace only this girl; the other three children stay exactly as they are', 'line')
 PAGES.arl_cover = P('arl_cover', 'a smiling girl princess with a snowflake tiara in a pink fur coat, hugging a teddy bear')
 // Ansar's New Year tale: a baby
 const ANS = [
