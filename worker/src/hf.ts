@@ -146,9 +146,16 @@ const pagePrompt = (t: Tpl, mirror: boolean) => {
       `Background, furniture and objects stay unchanged. Return the whole image 1 with the same composition and framing. No text.`
 }
 
-async function generate(env: Env, body: Record<string, unknown>) {
-  const r = await hf(env, '/' + (env.MODEL || 'marketing-studio/image/sunburst'), {
-    method: 'POST', body: JSON.stringify({ resolution: '1k', quality: env.QUALITY || 'high', enhance_prompt: false, ...body }), headers: { 'Hf-Expires-After': EXPIRES },
+/**
+ * The image model of a whole-figure swap order. Default: marketing-studio/image/sunburst, the
+ * "Marketing Studio Image" card on Higgsfield (GPT Image 2.5 Sunburst inside).
+ * meta/muse-image-2.0/edit (Muse Image 2.0 Edit) takes only prompt, image_urls, resolution and aspect_ratio.
+ */
+async function generate(env: Env, body: Record<string, unknown>, model?: string) {
+  const path = model || env.MODEL || 'marketing-studio/image/sunburst'
+  const base = path.startsWith('meta/') ? { resolution: '1k' } : { resolution: '1k', quality: env.QUALITY || 'high', enhance_prompt: false }
+  const r = await hf(env, '/' + path, {
+    method: 'POST', body: JSON.stringify({ ...base, ...body }), headers: { 'Hf-Expires-After': EXPIRES },
   })
   const txt = await r.text()
   if (!r.ok) throw new Error(`submit ${r.status}: ${txt.slice(0, 300)}`)
@@ -156,17 +163,17 @@ async function generate(env: Env, body: Record<string, unknown>) {
 }
 
 /** The character sheet; `styleFace` is a painted page of the book, used only for the style. */
-export function submitSheet(env: Env, photoUrl: string, styleFace: string) {
-  return generate(env, { prompt: SHEET, image_urls: [photoUrl, new URL(`hz/${styleFace}.jpg?v=${HZ_V}`, env.SITE).toString()], aspect_ratio: '4:3' })
+export function submitSheet(env: Env, photoUrl: string, styleFace: string, model?: string) {
+  return generate(env, { prompt: SHEET, image_urls: [photoUrl, new URL(`hz/${styleFace}.jpg?v=${HZ_V}`, env.SITE).toString()], aspect_ratio: '4:3' }, model)
 }
 
-export function submitPage(env: Env, face: string, photoUrl: string, sheetUrl: string) {
+export function submitPage(env: Env, face: string, photoUrl: string, sheetUrl: string, model?: string) {
   const h = HEROES[face]
   return generate(env, {
     prompt: pagePrompt(PAGES[face], !!h.mirror),
     image_urls: [new URL(`hz/${face}.jpg?v=${HZ_V}`, env.SITE).toString(), sheetUrl, photoUrl],
     aspect_ratio: h.ar,
-  })
+  }, model)
 }
 export const isPainted = (face: string) => PAGES[face]?.style === 'paint'
 

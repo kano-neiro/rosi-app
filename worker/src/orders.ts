@@ -23,7 +23,7 @@ export type SheetState = { job?: string; url?: string; tries: number; state: 'wa
 export type OrderData = {
   product: string; gender: string; title: string; nom: string; lang: string
   photo: string; pages: PageState[]; from?: string
-  v?: 2; sheet?: SheetState
+  v?: 2; sheet?: SheetState; model?: string // v2: the image model (testers may try another one)
   title_layer?: { w: number; h: number }; text_pack?: boolean; format?: 'pdf' | 'print'; delivery?: Record<string, unknown>; admin_sent?: boolean; cust_sent?: boolean; stage?: Stage; file_id?: string; notified?: boolean; seen?: number; send_tries?: number; starts?: number; err?: string
   checkout?: string; pay_url?: string; amount?: number; paid?: { at: number; by: string }; pay_checked?: number
 }
@@ -132,7 +132,7 @@ async function sheetStep(env: Env, o: Order): Promise<number> {
   if (!s.job) {
     if (s.tries >= 3) { s.state = 'fail'; return 0 }
     s.tries++
-    try { s.job = await submitSheet(env, o.data.photo, s.style) } catch (e) { s.err = String(e).slice(0, 120); if (busy(e)) s.tries-- }
+    try { s.job = await submitSheet(env, o.data.photo, s.style, o.data.model) } catch (e) { s.err = String(e).slice(0, 120); if (busy(e)) s.tries-- }
     return 1
   }
   let st
@@ -159,7 +159,7 @@ export async function advance(env: Env, o: Order, budget = 40): Promise<number> 
     if (JSON.stringify(sheet) !== was) changed = true
     if (sheet.state === 'fail') for (const p of o.data.pages) if (p.state === 'wait' && !p.job) { p.state = 'fail'; p.err = sheet.err === 'nsfw' ? 'nsfw' : p.err }
   }
-  const redo = (p: PageState) => v2 ? submitPage(env, p.face!, o.data.photo, sheet!.url!) : submit(env, p.face!, o.data.photo)
+  const redo = (p: PageState) => v2 ? submitPage(env, p.face!, o.data.photo, sheet!.url!, o.data.model) : submit(env, p.face!, o.data.photo)
   for (const p of o.data.pages) {
     if (p.state !== 'wait' || used >= budget - 2) continue
     if (!p.job) {

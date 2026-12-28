@@ -108,6 +108,8 @@ async function createOrder(req: Request, env: Env, me: Me) {
 
   // v2 = the whole child is redrawn (head, hair, body), not only the face: the owners first
   const v2 = admin || env.SWAP_V2 === '1'
+  // the testers can try another image model before the customers get it
+  const model = v2 && admin && env.TEST_MODEL ? env.TEST_MODEL : undefined
   let photo = ''
   let reuse, prevSheet: SheetState | undefined
   const from = str(f, 'from')
@@ -116,7 +118,7 @@ async function createOrder(req: Request, env: Env, me: Me) {
     if (prev && prev.uid === me.uid) {
       photo = prev.data.photo
       // pages of the other method don't mix into one book
-      if ((prev.data.v === 2) === v2) { reuse = prev.data.pages; prevSheet = prev.data.sheet }
+      if ((prev.data.v === 2) === v2 && (prev.data.model || '') === (model || '')) { reuse = prev.data.pages; prevSheet = prev.data.sheet }
     }
   }
   if (!photo) {
@@ -133,7 +135,7 @@ async function createOrder(req: Request, env: Env, me: Me) {
   if (v2) {
     sheet = prevSheet && prevSheet.state !== 'fail' ? { ...prevSheet } : newSheet(pages)
     if (!deferred && sheet.state === 'wait' && !sheet.job && pages.some((p) => p.state === 'wait' && !p.job)) {
-      try { sheet.job = await submitSheet(env, photo, sheet.style); sheet.tries = 1 } catch { return json(req, { error: 'upstream' }, 502) }
+      try { sheet.job = await submitSheet(env, photo, sheet.style, model); sheet.tries = 1 } catch { return json(req, { error: 'upstream' }, 502) }
     }
   } else if (!deferred && pages.every((p) => p.face && !p.job && p.state === 'wait')) return json(req, { error: 'upstream' }, 502)
 
@@ -142,7 +144,7 @@ async function createOrder(req: Request, env: Env, me: Me) {
     data: {
       product: str(f, 'product', 20), gender: str(f, 'gender', 10), title: str(f, 'title', 80), nom: str(f, 'nom', 40),
       lang: str(f, 'lang', 4) === 'ru' ? 'ru' : 'kk', photo, pages, from: from || undefined, seen: Date.now(),
-      ...(v2 ? { v: 2 as const, sheet } : {}),
+      ...(v2 ? { v: 2 as const, sheet, ...(model ? { model } : {}) } : {}),
     },
   }
   const rgb = f.get('title_rgb'), mask = f.get('title_mask')
