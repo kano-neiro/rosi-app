@@ -156,6 +156,7 @@ const pagePrompt = (t: Tpl, mirror: boolean) => {
  */
 async function generate(env: Env, body: Record<string, unknown>, model?: string) {
   const path = model || env.MODEL || 'marketing-studio/image/sunburst'
+  if (path.startsWith('fal/')) return falSubmit(env, path.slice(4), body)
   const base = path.startsWith('meta/') ? { resolution: '1k' } : { resolution: '1k', quality: env.QUALITY || 'high', enhance_prompt: false }
   const r = await hf(env, '/' + path, {
     method: 'POST', body: JSON.stringify({ ...base, ...body }), headers: { 'Hf-Expires-After': EXPIRES },
@@ -210,8 +211,49 @@ export async function submit(env: Env, page: string, photoUrl: string) {
   return (JSON.parse(txt) as { request_id: string }).request_id
 }
 
+// ---- fal.ai (Nano Banana 3: not in the Higgsfield API) ----
+// A fal job id is stored as 'f' + the fal request id, so the status and /img routes can tell them apart.
+const FAL_SYSTEM = `You personalize children's storybooks. You get a crop of a book page and pictures of a real child. ` +
+  `Redraw the book's child so that it becomes the real child: everything that makes a person recognizable comes only from the child's pictures: ` +
+  `the hairstyle, hair length, hair color, hair texture, bangs and parting; the head shape and head size; the face shape, eyes, eyebrows, nose, mouth, ears and skin tone; ` +
+  `the body build and proportions for the age. Nothing of the original child's hair, hairline, head outline or face may remain. ` +
+  `From the book page keep only: the pose, gesture and hands, the clothes and shoes, hats, crowns, bows and other accessories (put on the new hair), ` +
+  `the things in the hands, the framing, the child's position and size, the background, all other people and animals, ` +
+  `and exactly the page's art style, line work, colors and lighting. Return the whole picture with the same framing. No text, no borders.`
+const FAL_APP = 'google/nano-banana-3'
+
+async function falSubmit(env: Env, path: string, body: Record<string, unknown>) {
+  if (!env.FAL_KEY) throw new Error('submit 500: FAL_KEY is not set')
+  const ar = body.aspect_ratio as string | undefined
+  const r = await fetch(`https://queue.fal.run/${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Key ${env.FAL_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: body.prompt, image_urls: body.image_urls, ...(ar ? { aspect_ratio: ar } : {}), resolution: '1K', output_format: 'png', num_images: 1, system_prompt: FAL_SYSTEM }),
+  })
+  const txt = await r.text()
+  if (!r.ok) throw new Error(`submit ${r.status}: ${txt.slice(0, 300)}`)
+  return 'f' + (JSON.parse(txt) as { request_id: string }).request_id
+}
+
+async function falStatus(env: Env, id: string): Promise<StatusRes> {
+  const base = `https://queue.fal.run/${FAL_APP}/requests/${id}`
+  const h = { Authorization: `Key ${env.FAL_KEY}` }
+  const s = await fetch(`${base}/status`, { headers: h })
+  if (!s.ok) throw new Error(`status ${s.status}`)
+  const st = (await s.json()) as { status: string }
+  if (st.status !== 'COMPLETED') return { status: st.status === 'IN_QUEUE' ? 'queued' : 'in_progress' }
+  const r = await fetch(base, { headers: h })
+  const txt = await r.text()
+  if (!r.ok) return { status: /safety|nsfw|content/i.test(txt) ? 'nsfw' : 'failed', errors: [txt.slice(0, 200)] }
+  const out = JSON.parse(txt) as { images?: { url: string }[] }
+  return out.images?.[0]?.url ? { status: 'completed', images: out.images } : { status: 'failed' }
+}
+
+export const isJob = (id: string) => /^f?[0-9a-f-]{36}$/i.test(id)
+
 export type StatusRes = { status: string; images?: { url: string }[]; errors?: unknown[] }
 export async function status(env: Env, id: string) {
+  if (id.length === 37 && id[0] === 'f') return falStatus(env, id.slice(1))
   const r = await hf(env, `/requests/${id}/status`)
   if (!r.ok) throw new Error(`status ${r.status}`)
   return (await r.json()) as StatusRes

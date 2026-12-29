@@ -9,7 +9,7 @@ MODEL = "marketing-studio/image/sunburst"
 QUALITY = "high"
 ADMIN_CHAT = "1611296884"
 # the testers (owners) draw with this model; customers keep MODEL
-TEST_MODEL = "meta/muse-image-2.0/edit"
+TEST_MODEL = "fal/google/nano-banana-3/edit"
 
 [observability]
 enabled = true

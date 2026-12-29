@@ -18,6 +18,7 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       AITOLE_KEY: ${{ secrets.AITOLE_KEY }}
       AITOLE_HOOK_SECRET: ${{ secrets.AITOLE_HOOK_SECRET }}
+      FAL_KEY: ${{ secrets.FAL_KEY }}
     steps:
       - uses: actions/checkout@v4
       - name: Check secrets
@@ -38,6 +39,10 @@ jobs:
         if: steps.chk.outputs.ok == '1'
         working-directory: worker
         run: printf '%s' "$HIGGSFIELD_KEY" | npx --yes wrangler@4 secret put HF_KEY
+      - name: Set fal.ai key
+        if: steps.chk.outputs.ok == '1' && env.FAL_KEY != ''
+        working-directory: worker
+        run: printf '%s' "$FAL_KEY" | npx --yes wrangler@4 secret put FAL_KEY
       - name: Set Telegram bot token
         if: steps.chk.outputs.ok == '1' && env.TELEGRAM_BOT_TOKEN != ''
         working-directory: worker

@@ -15,7 +15,7 @@
 //
 // Who is who: a Telegram user (checked initData) or, outside Telegram, a random client id.
 import type { Env } from './env'
-import { MAX_PHOTO, PAGES, status, submit, submitSheet, uploadPhoto } from './hf'
+import { isJob, MAX_PHOTO, PAGES, status, submit, submitSheet, uploadPhoto } from './hf'
 import { admins, appButton, ensureHook, hmac, PICKUP, tgCall, validInitData } from './tgapi'
 import { advance, countToday, getOrder, listOrders, newSheet, ordersByCheckout, publicOrder, putAsset, resend, saveOrder, stageText, startPaid, startPages, tick } from './orders'
 import { amountFor, checkoutPaid, createCheckout, payEnabled, validHook } from './pay'
@@ -109,7 +109,9 @@ async function createOrder(req: Request, env: Env, me: Me) {
   // v2 = the whole child is redrawn (head, hair, body), not only the face: the owners first
   const v2 = admin || env.SWAP_V2 === '1'
   // the testers can try another image model before the customers get it
-  const model = v2 && admin && env.TEST_MODEL ? env.TEST_MODEL : undefined
+  // testers try another model; a fal.ai model needs FAL_KEY, until then they stay on Muse
+  const test = env.TEST_MODEL?.startsWith('fal/') && !env.FAL_KEY ? 'meta/muse-image-2.0/edit' : env.TEST_MODEL
+  const model = v2 && admin && test ? test : undefined
   let photo = ''
   let reuse, prevSheet: SheetState | undefined
   const from = str(f, 'from')
@@ -353,7 +355,7 @@ export default {
       }
 
       const m = url.pathname.match(/^\/(status|img)\/([^/]+)$/)
-      if (m && req.method === 'GET' && UUID.test(m[2])) {
+      if (m && req.method === 'GET' && isJob(m[2])) {
         const st = await status(env, m[2])
         const img = st.images?.[0]?.url
         if (m[1] === 'status') return json(req, { status: st.status, ready: st.status === 'completed' && !!img })
