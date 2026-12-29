@@ -149,6 +149,27 @@ const pagePrompt = (t: Tpl, mirror: boolean) => {
       `Background, furniture and objects stay unchanged. Return the whole image 1 with the same composition and framing. No text.`
 }
 
+// Muse Image 2.0 takes no system prompt and tends to keep the book child's head outline, so its
+// prompt says very plainly what must come from the new child and what from the page.
+const musePrompt = (t: Tpl, mirror: boolean) => {
+  const line = t.style === 'line'
+  return `There are three images. Image 1 is a crop of a ${line ? 'black-and-white coloring book page (black outlines on white)' : "painted children's storybook page"} showing ${heroHint(t.hint)}. ` +
+    `Image 2 is a drawn reference sheet of the NEW child. Image 3 is a photo of the same NEW child. ` +
+    `TASK: a full character replacement, not a face swap. Remove the child in image 1 and draw the NEW child from images 2 and 3 in its place. ` +
+    `MUST CHANGE, copied only from images 2 and 3, ignoring image 1 completely: the hairstyle, hair length, hair volume, ${line ? '' : 'hair color, '}bangs and hairline; ` +
+    `the outline and shape of the head and skull and the head size; the face shape, forehead, cheeks, chin, eyes, eyebrows, nose, mouth and ears${line ? '' : ', skin tone'}; ` +
+    `the neck, body build, height and body proportions. ` +
+    `Erase the original child's head completely and draw a new head: keep nothing of its silhouette, hair outline, hairline, forehead, cheeks or chin. ` +
+    `If the new head has the same outline as the old head, the result is wrong. ` +
+    `MUST KEEP from image 1: the pose and gesture, the hands, the clothes and shoes (fitted to the new body), hats, crowns, bows and hair clips (put on the new hair), ` +
+    `the things in the hands, the child's place in the picture, all other people and animals, the background, the framing and composition. ` +
+    (mirror ? `The reflection in the mirror shows the NEW child too, in the same pose. ` : '') +
+    (line
+      ? `Draw the new child as clean black outlines on white with the same line thickness as image 1. No color, no gray, no shading. `
+      : `Paint the new child in exactly the same soft storybook style, colors and lighting as image 1, so it looks like part of the original artwork. `) +
+    `Return the whole picture of image 1 with the same composition. No text.`
+}
+
 /**
  * The image model of a whole-figure swap order. Default: marketing-studio/image/sunburst, the
  * "Marketing Studio Image" card on Higgsfield (GPT Image 2.5 Sunburst inside).
@@ -174,7 +195,7 @@ export function submitSheet(env: Env, photoUrl: string, styleFace: string, model
 export function submitPage(env: Env, face: string, photoUrl: string, sheetUrl: string, model?: string) {
   const h = HEROES[face]
   return generate(env, {
-    prompt: pagePrompt(PAGES[face], !!h.mirror),
+    prompt: (model || '').startsWith('meta/muse') ? musePrompt(PAGES[face], !!h.mirror) : pagePrompt(PAGES[face], !!h.mirror),
     image_urls: [new URL(`hz/${face}.jpg?v=${HZ_V}`, env.SITE).toString(), sheetUrl, photoUrl],
     aspect_ratio: h.ar,
   }, model)
