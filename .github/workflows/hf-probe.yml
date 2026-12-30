@@ -1,6 +1,6 @@
 name: Higgsfield model probe
-# Checks which Higgsfield API model paths exist. Sends an empty body, so nothing is generated.
-# Prints only HTTP status and the start of the reply, never the key.
+# Read-only: asks Higgsfield why finished requests ended as they did. Nothing is generated.
+# The repository is public, so only status, error fields and key names are printed: never the key, never picture links.
 on: workflow_dispatch
 permissions:
   contents: read
@@ -11,9 +11,12 @@ jobs:
       - env:
           HF_KEY: ${{ secrets.HIGGSFIELD_KEY }}
         run: |
-          echo "== GET /models (images)"
-          curl -s "https://api.higgsfield.ai/models?limit=500" -H "Authorization: Key $HF_KEY" > models.json
-          jq -r '.total' models.json
-          jq -r '.items[] | select(.output_type=="image") | "\(.slug) | \(.title) | \(.base_credits) | \(.operation_type|join(","))"' models.json
-          echo "== NB/GPT search all"
-          jq -r '.items[] | select((.slug+.title)|test("banana|gpt|openai|google|gemini";"i")) | "\(.slug) | \(.title) | \(.output_type) | \(.base_credits)"' models.json
+          A="https://api.higgsfield.ai"
+          clean() { sed -E 's#https?://[^" ]+#<url>#g' | head -c 900; echo; }
+          # failed: ans_4, ans_7, alk_1; finished: day_cover sheet of Dec 28
+          for id in 01a2c262-30e5-7489-aa52-607800c9f073 01a2c262-323c-743a-8889-2a59b96c0a29 01a2c262-33c9-745f-915c-80f137b6e9a9 01a2bdf3-e385-7d7a-917c-8cd7eef7ea6d; do
+            echo "== status $id"; curl -s -w ' [%{http_code}]' "$A/requests/$id/status" -H "Authorization: Key $HF_KEY" | clean
+            echo "== request $id"; curl -s -w ' [%{http_code}]' "$A/requests/$id" -H "Authorization: Key $HF_KEY" | jq -c 'if type=="object" then {status,error,errors,detail,model,credits,created_at,completed_at,keys:keys} else type end' 2>/dev/null | clean
+          done
+          echo "== muse in the model list"
+          curl -s "$A/models?limit=500" -H "Authorization: Key $HF_KEY" | jq -c '.items[] | select((.slug+.title)|test("muse|sunburst";"i")) | {slug,title,base_credits,status}'
