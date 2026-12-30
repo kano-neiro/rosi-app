@@ -2,7 +2,7 @@
 // A cron tick (every minute) and the app's own status checks both move an order forward.
 // When a book is ready the PDF goes straight to the user's Telegram chat.
 import type { Env } from './env'
-import { isPainted, PAGES, status, submit, submitPage, submitSheet } from './hf'
+import { isPainted, PAGES, status, submit, submitPage, submitSheet, why } from './hf'
 import { FACES } from '../../src/faces'
 import { HEROES, HZ_V } from '../../src/heroes'
 import { align, buildMask, fitOk } from '../../src/fit'
@@ -139,7 +139,7 @@ async function sheetStep(env: Env, o: Order): Promise<number> {
   try { st = await status(env, s.job) } catch { return 1 }
   if (st.status === 'completed' && st.images?.[0]?.url) { s.state = 'done'; s.url = st.images[0].url }
   else if (['failed', 'nsfw', 'canceled'].includes(st.status)) {
-    if (st.status === 'nsfw') s.err = 'nsfw'
+    s.err = why(st)
     s.job = undefined
     if (s.tries >= 3) s.state = 'fail'
   }
@@ -157,7 +157,7 @@ export async function advance(env: Env, o: Order, budget = 40): Promise<number> 
     const was = JSON.stringify(sheet)
     used += await sheetStep(env, o)
     if (JSON.stringify(sheet) !== was) changed = true
-    if (sheet.state === 'fail') for (const p of o.data.pages) if (p.state === 'wait' && !p.job) { p.state = 'fail'; p.err = sheet.err === 'nsfw' ? 'nsfw' : p.err }
+    if (sheet.state === 'fail') for (const p of o.data.pages) if (p.state === 'wait' && !p.job) { p.state = 'fail'; p.err = sheet.err || p.err }
   }
   const redo = (p: PageState) => v2 ? submitPage(env, p.face!, o.data.photo, sheet!.url!, o.data.model) : submit(env, p.face!, o.data.photo)
   for (const p of o.data.pages) {
@@ -193,7 +193,7 @@ export async function advance(env: Env, o: Order, budget = 40): Promise<number> 
     }
     else if (['failed', 'nsfw', 'canceled'].includes(st.status)) {
       changed = true
-      if (st.status === 'nsfw') p.err = 'nsfw'
+      p.err = why(st)
       if (p.tries >= 3) { p.state = 'fail'; continue }
       try { p.job = await redo(p); p.tries++ } catch (e) { p.job = undefined; if (!busy(e)) p.tries++ }
       used++

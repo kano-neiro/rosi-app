@@ -272,7 +272,9 @@ async function falStatus(env: Env, id: string): Promise<StatusRes> {
 
 export const isJob = (id: string) => /^f?[0-9a-f-]{36}$/i.test(id)
 
-export type StatusRes = { status: string; images?: { url: string }[]; errors?: unknown[] }
+export type StatusRes = { status: string; images?: { url: string }[]; error?: string; errors?: unknown[] }
+/** Why a request ended without a picture, in the provider's words (kept in the order for the owners, never shown to customers). */
+export const why = (st: StatusRes) => st.status === 'nsfw' ? 'nsfw' : String(st.error || st.errors?.[0] || st.status).slice(0, 120)
 export async function status(env: Env, id: string) {
   if (id.length === 37 && id[0] === 'f') return falStatus(env, id.slice(1))
   const r = await hf(env, `/requests/${id}/status`)
